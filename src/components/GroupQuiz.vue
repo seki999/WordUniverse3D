@@ -68,7 +68,13 @@ const availableModes = computed<QuizModeId[]>(() => {
   if (wordsWithZh.length >= 2) {
     modes.unshift('en_to_zh', 'zh_to_en')
   }
-  const wordsWithEx = groupWords.value.filter((w) => w.senses.some((s) => s.exampleEn?.toLowerCase().includes(w.word.toLowerCase())))
+  const wordsWithEx = groupWords.value.filter((w) => {
+    const det = vocabStore.getWordDetail(w.id)
+    return (
+      det?.examples?.some((ex) => ex.en.toLowerCase().includes(w.word.toLowerCase())) ||
+      w.senses.some((s) => s.exampleEn?.toLowerCase().includes(w.word.toLowerCase()))
+    )
+  })
   if (wordsWithEx.length >= 1) modes.push('cloze')
   if (props.group.category === 'synonym' || props.group.relations.some((r) => r.type === 'synonym' || r.type === 'near_synonym')) {
     modes.push('synonym_choice')
@@ -148,21 +154,28 @@ function generateQuestions() {
       return
     }
 
-    if (mode === 'cloze' && w.senses[0]?.exampleEn) {
-      const masked = w.senses[0].exampleEn.replace(new RegExp(w.word, 'ig'), '______')
-      const dist = pickDistractorWords([w.id], 3)
-      list.push({
-        id: `q_${idx}`,
-        wordId: w.id,
-        mode,
-        dimension: 'context',
-        prompt: `例句填空：${masked}`,
-        hint: w.senses[0].exampleZh,
-        options: [w.word, ...dist].sort(() => Math.random() - 0.5),
-        correctAnswer: w.word,
-        inputType: 'choice'
-      })
-      return
+    if (mode === 'cloze') {
+      const detEx = vocabStore
+        .getWordDetail(w.id)
+        ?.examples?.find((ex) => ex.en.toLowerCase().includes(w.word.toLowerCase()))
+      const exEn = detEx?.en || w.senses[0]?.exampleEn
+      const exZh = detEx?.zh || w.senses[0]?.exampleZh
+      if (exEn) {
+        const masked = exEn.replace(new RegExp(w.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), '______')
+        const dist = pickDistractorWords([w.id], 3)
+        list.push({
+          id: `q_${idx}`,
+          wordId: w.id,
+          mode,
+          dimension: 'context',
+          prompt: `例句填空：${masked}`,
+          hint: exZh,
+          options: [w.word, ...dist].sort(() => Math.random() - 0.5),
+          correctAnswer: w.word,
+          inputType: 'choice'
+        })
+        return
+      }
     }
 
     if (mode === 'synonym_choice') {

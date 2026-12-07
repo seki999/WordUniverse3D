@@ -1,13 +1,15 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import type {
+  EnrichedWordDetail,
   RelationType,
   RootFamily,
   SourceGroup,
   SourceInfo,
   VocabEdge,
   VocabularyDataset,
-  WordNode
+  WordNode,
+  WordSense
 } from '@/types/vocabulary'
 import type { ExpandedSubgraph, GraphFilterState, NodePosition3D, SceneId } from '@/types/scene'
 import type { CategorySummary, StudyCategoryId, StudyGroup } from '@/types/studyGroup'
@@ -21,11 +23,13 @@ import {
   clearVocabularyDb,
   deleteVocabEdge,
   deleteWordNode,
+  loadUserWordEdits,
   loadVocabularyDataset,
   putVocabEdge,
   putWordNode,
   saveVocabularyDataset
 } from '@/db/vocabDb'
+import { v3DataLoader, type V3CoreWord, type V3Manifest } from '@/services/v3DataLoader'
 import {
   mergeDatasets,
   normalizeVocabularyJson,
@@ -39,7 +43,13 @@ export const useVocabStore = defineStore('vocab', () => {
   const loadStatusText = ref('正在初始化词汇宇宙...')
   const loadError = ref<string | null>(null)
 
-  const schemaVersion = ref('1.0')
+  const schemaVersion = ref('3.0')
+  const datasetVersion = ref('3.0.0')
+  const v3Manifest = shallowRef<V3Manifest | null>(null)
+  const v3PrebuiltGroups = shallowRef<Partial<Record<StudyCategoryId, StudyGroup[]>> | null>(null)
+  const v3DetailsLoaded = ref(false)
+  const v3DetailsLoading = ref(false)
+  const autoUpgradedNotice = ref<string | null>(null)
   const sources = ref<Record<string, SourceInfo>>({})
   const words = shallowRef<WordNode[]>([])
   const edges = shallowRef<VocabEdge[]>([])
@@ -89,13 +99,21 @@ export const useVocabStore = defineStore('vocab', () => {
 
   const studyGroupsByCategory = computed<Record<StudyCategoryId, StudyGroup[]>>(() => {
     const learningStore = useLearningStore()
-    return buildStudyGroupIndex({
+    const dynamic = buildStudyGroupIndex({
       words: words.value,
       edges: edges.value,
       rootFamilies: rootFamilies.value,
       recordsMap: learningStore.records,
       dailyPlan: dailyPlan.value
     })
+    if (!v3PrebuiltGroups.value) return dynamic
+    return {
+      ...dynamic,
+      ...v3PrebuiltGroups.value,
+      daily_study: dynamic.daily_study,
+      mistake_review: dynamic.mistake_review,
+      free_explorer: []
+    }
   })
 
   const categorySummaries = computed<CategorySummary[]>(() => {
@@ -364,37 +382,128 @@ export const useVocabStore = defineStore('vocab', () => {
     }
   }
 
+  async function ensureV3DetailsLoaded() {
+    if (v3DetailsLoaded.value || v3DetailsLoading.value) return
+    v3DetailsLoading.value = true
+    try {
+      await v3DataLoader.ensureDetailModulesLoaded()
+      v3DetailsLoaded.value = true
+    } catch (err) {
+      console.warn('[V3Loader] Failed to load some detail modules:', err)
+    } finally {
+      v3DetailsLoading.value = false
+    }
+  }
+
+  function getWordDetail(wordId: string): EnrichedWordDetail | null {
+    // Touch reactive flag so Vue components re-evaluate once lazy detail modules arrive
+    if (!v3DetailsLoaded.value) return null
+    return v3DataLoader.getCachedWordDetail(wordId)
+  }
+
   async function loadInitialDataset(forceReset = false) {
     isLoading.value = true
     loadError.value = null
+    autoUpgradedNotice.value = null
     try {
+      // 1. Always check V3 manifest version first so stale V1/V2 IndexedDB caches auto-upgrade!
+      loadStatusText.value = '正在检查 V3 词库版本清单...'
+      let manifest: V3Manifest | null = null
+      try {
+        manifest = await v3DataLoader.fetchManifest()
+        v3Manifest.value = manifest
+        datasetVersion.value = manifest.datasetVersion
+      } catch (e) {
+        console.warn('[V3] Manifest unavailable, falling back to legacy bundle:', e)
+      }
+
+      const targetVersion = manifest?.datasetVersion || '1.0.0'
+
       if (!forceReset) {
-        loadStatusText.value = '正在检查本地 IndexedDB 词库...'
+        loadStatusText.value = '正在检查本地 IndexedDB 词库版本...'
         const cached = await loadVocabularyDataset()
-        if (cached && cached.words.length > 0) {
+        if (cached && cached.words.length > 0 && cached.datasetVersion === targetVersion) {
           applyDatasetToState(cached)
-          loadStatusText.value = `正在通过 Web Worker 构建 ${cached.words.length} 词图谱索引...`
+          if (manifest) {
+            loadStatusText.value = '正在加载 V3 分组目录...'
+            v3PrebuiltGroups.value = await v3DataLoader.loadLearningGroups()
+          }
+          loadStatusText.value = `正在构建 ${cached.words.length.toLocaleString()} 词图谱索引...`
           await syncWorkerIndex()
           await refreshSceneLayout()
           isLoading.value = false
           return
+        } else if (cached && cached.words.length > 0 && cached.datasetVersion !== targetVersion) {
+          autoUpgradedNotice.value = `已自动将本地词库从 v${cached.datasetVersion || '1.0'} 无损升级至 v${targetVersion}（完整保留你的学习进度与个人校对）`
         }
       }
 
-      loadStatusText.value = '正在导入初始词库 vocabulary_graph.json (7,574词)...'
-      const resp = await fetch(`${import.meta.env.BASE_URL}data/vocabulary_graph.json`)
-      if (!resp.ok) {
-        throw new Error(`无法加载 vocabulary_graph.json (HTTP ${resp.status})`)
+      // 2. Load raw graph structure (for all 7,574 IDs, edges, source groups) + merge V3 enriched core & definitions!
+      loadStatusText.value = '正在加载 V3 全量补全词库（音标、双语释义、分组目录）...'
+      const [rawResp, coreWords, definitionsMap, prebuiltGroups, userEdits] = await Promise.all([
+        fetch(`${import.meta.env.BASE_URL}data/vocabulary_graph.json`),
+        manifest ? v3DataLoader.loadModule<V3CoreWord[]>('words-core.json') : Promise.resolve(null),
+        manifest ? v3DataLoader.loadDefinitions() : Promise.resolve(null),
+        manifest ? v3DataLoader.loadLearningGroups() : Promise.resolve(null),
+        loadUserWordEdits().catch(() => ({} as Record<string, WordNode>))
+      ])
+      if (!rawResp.ok) {
+        throw new Error(`无法加载 vocabulary_graph.json (HTTP ${rawResp.status})`)
       }
-      const rawJson = await resp.json()
-      loadStatusText.value = '正在规范化 20 类词汇关系与教材页码...'
+      const rawJson = await rawResp.json()
       const normalized = normalizeVocabularyJson(rawJson)
+
+      // Overlay V3 enriched phonetics, senses, core completeness & provenance onto every word node!
+      if (coreWords && definitionsMap) {
+        const coreById = new Map<string, V3CoreWord>(coreWords.map((cw) => [cw.id, cw]))
+        for (const w of normalized.words) {
+          const cw = coreById.get(w.id)
+          const defRec = definitionsMap[w.id]
+          if (cw) {
+            if (cw.ipaUK) w.phoneticUK = cw.ipaUK
+            if (cw.ipaUS) w.phoneticUS = cw.ipaUS
+            w.isCoreComplete = cw.isCoreComplete
+            w.fieldSources = cw.fieldSources
+            w.status = cw.status
+          }
+          if (defRec?.senses?.length) {
+            w.senses = defRec.senses.map((s: WordSense) => ({
+              id: s.id,
+              pos: s.pos,
+              meaningZh: s.meaningZh,
+              meaningEn: s.meaningEn,
+              status: s.status || 'dictionary_verified'
+            }))
+          }
+          // Re-apply any personal proofreading edits made previously by the user!
+          const userEdit = userEdits[w.id]
+          if (userEdit) {
+            if (userEdit.phoneticUK) w.phoneticUK = userEdit.phoneticUK
+            if (userEdit.phoneticUS) w.phoneticUS = userEdit.phoneticUS
+            if (userEdit.etymology) w.etymology = userEdit.etymology
+            if (userEdit.mnemonics?.length) w.mnemonics = userEdit.mnemonics
+            if (userEdit.senses?.length) {
+              const seen = new Set(w.senses.map((s) => `${s.pos}|${s.meaningZh}`))
+              for (const us of userEdit.senses) {
+                if (!seen.has(`${us.pos}|${us.meaningZh}`)) w.senses.unshift(us)
+              }
+            }
+            if (userEdit.status === 'verified') w.status = 'verified'
+          }
+        }
+      }
+
+      if (prebuiltGroups) {
+        v3PrebuiltGroups.value = prebuiltGroups
+      }
+
+      normalized.schemaVersion = manifest ? '3.0' : normalized.schemaVersion
       applyDatasetToState(normalized)
 
-      loadStatusText.value = '正在持久化词库到独立 IndexedDB 数据库...'
-      await saveVocabularyDataset(normalized)
+      loadStatusText.value = `正在持久化 V${targetVersion} 词库到独立 IndexedDB...`
+      await saveVocabularyDataset(normalized, targetVersion)
 
-      loadStatusText.value = '正在通过 Web Worker 计算 3D 宇宙空间布局...'
+      loadStatusText.value = '正在通过 Web Worker 构建图谱索引...'
       await syncWorkerIndex()
       await refreshSceneLayout()
     } catch (err) {
@@ -415,6 +524,8 @@ export const useVocabStore = defineStore('vocab', () => {
 
   async function resetToBundledDataset() {
     await clearVocabularyDb()
+    v3DataLoader.clearMemoryCache()
+    v3DetailsLoaded.value = false
     selectedWordId.value = null
     expandedSubgraph.value = null
     await loadInitialDataset(true)
@@ -505,6 +616,13 @@ export const useVocabStore = defineStore('vocab', () => {
     loadStatusText,
     loadError,
     schemaVersion,
+    datasetVersion,
+    v3Manifest,
+    v3DetailsLoaded,
+    v3DetailsLoading,
+    autoUpgradedNotice,
+    ensureV3DetailsLoaded,
+    getWordDetail,
     sources,
     words,
     edges,

@@ -169,6 +169,8 @@ export function buildDailyStudyPlan(
   for (const w of words) {
     const rec = recordsMap[w.id]
     if (!rec || rec.level === 'unlearned') {
+      // V3 rule: words missing core fields (isCoreComplete === false) enter pending enrichment, not formal daily study
+      if (w.isCoreComplete === false) continue
       // Prioritize words that appear in multiple textbook sources (high-frequency TOEIC/CET-4 overlap)
       const priority = (w.sources.length || 0) * 10 + (w.rootFamilies.length ? 5 : 0) + (w.topics.length ? 3 : 0)
       unlearnedCandidates.push({ id: w.id, priority })

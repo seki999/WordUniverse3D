@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   Volume2,
   Mic,
@@ -33,8 +33,13 @@ const speechMatch = ref<RecognitionResultPayload | null>(null)
 const speechError = ref<string | null>(null)
 
 const word = computed(() => vocabStore.selectedWord)
+const detail = computed(() => (word.value ? vocabStore.getWordDetail(word.value.id) : null))
 const record = computed(() => (word.value ? learningStore.getRecord(word.value.id) : null))
 const affixInfo = computed(() => (word.value ? analyzeAffixes(word.value.word) : null))
+
+onMounted(() => {
+  vocabStore.ensureV3DetailsLoaded()
+})
 
 const rootExhibit = computed(() => {
   if (!word.value?.rootFamilies?.length) return null
@@ -240,6 +245,12 @@ function jumpToWord(partnerId: string) {
           <p v-if="word.etymology.protoForm"><strong>词源演变:</strong> {{ word.etymology.protoForm }}</p>
           <p v-if="word.etymology.summary">{{ word.etymology.summary }}</p>
         </div>
+        <div v-else-if="detail?.etymology.evolutionZh" class="ety-box">
+          <span class="v-badge" :class="VERIFICATION_META[detail.etymology.status]?.badgeClass">
+            {{ VERIFICATION_META[detail.etymology.status]?.labelZh }}
+          </span>
+          <p>{{ detail.etymology.evolutionZh }}</p>
+        </div>
         <div v-else-if="rootExhibit" class="ety-box">
           <span class="v-badge badge-seed">编辑种子 (未经原书核验)</span>
           <p><strong>词根 {{ rootExhibit.rootId }}:</strong> {{ rootExhibit.protoForm }}</p>
@@ -252,6 +263,14 @@ function jumpToWord(partnerId: string) {
         <div class="card-title"><Lightbulb :size="13" /> 人为联想记忆 (独立存储，非词源)</div>
         <div v-if="word.mnemonics.length" class="mnemonic-list">
           <div v-for="m in word.mnemonics" :key="m.id" class="mnemonic-item">
+            <p>{{ m.content }}</p>
+            <span class="v-badge" :class="VERIFICATION_META[m.status]?.badgeClass">
+              {{ VERIFICATION_META[m.status]?.labelZh }}
+            </span>
+          </div>
+        </div>
+        <div v-else-if="detail?.contexts.mnemonics.length" class="mnemonic-list">
+          <div v-for="m in detail.contexts.mnemonics.slice(0, 2)" :key="m.id" class="mnemonic-item">
             <p>{{ m.content }}</p>
             <span class="v-badge" :class="VERIFICATION_META[m.status]?.badgeClass">
               {{ VERIFICATION_META[m.status]?.labelZh }}

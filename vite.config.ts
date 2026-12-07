@@ -38,7 +38,27 @@ export default defineConfig({
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        globPatterns: ['**/*.{js,css,html,svg,json,woff2}']
+        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/data\/v3\/manifest\.json$/,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'wu-v3-manifest'
+            }
+          },
+          {
+            urlPattern: /\/data\/v3\/.*\.json/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'wu-v3-modules',
+              expiration: {
+                maxEntries: 30,
+                maxAgeSeconds: 30 * 24 * 60 * 60
+              }
+            }
+          }
+        ]
       }
     })
   ],

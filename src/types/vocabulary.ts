@@ -11,11 +11,14 @@
 
 export type VerificationStatus =
   | 'verified'
+  | 'dictionary_verified'
+  | 'textbook_sourced'
   | 'needs_review'
   | 'needs_sense_review'
   | 'needs_meaning_review'
   | 'editorial_seed_not_source_verified'
   | 'auto_candidate'
+  | 'not_applicable'
   | 'unverified'
 
 export type RelationType =
@@ -128,8 +131,102 @@ export interface WordNode {
   mnemonics: MnemonicNote[]
   ukUsVariant?: { uk: string; us: string; status: VerificationStatus }
   frequencyRank?: number
+  isCoreComplete?: boolean
+  fieldSources?: Record<string, string>
   status: VerificationStatus
   updatedAt?: number
+}
+
+export interface V3CollocationItem {
+  en: string
+  zh: string
+  source: string
+  status: VerificationStatus
+}
+
+export interface V3ExampleItem {
+  senseId: string
+  scenario: string
+  en: string
+  zh: string
+  source: string
+  status: VerificationStatus
+}
+
+export interface V3SynonymItem {
+  word: string
+  kind: 'synonym' | 'near_synonym'
+  inCorpus: boolean
+  pos: string
+  senseId?: string
+  distinction: string
+  source: string
+  status: VerificationStatus
+}
+
+export interface V3AntonymItem {
+  word: string
+  inCorpus: boolean
+  pos: string
+  senseId?: string
+  gloss?: string
+  source: string
+  status: VerificationStatus
+}
+
+export interface V3DerivativeItem {
+  word: string
+  inCorpus: boolean
+  fromPos: string
+  toPos: string
+  source: string
+  status: VerificationStatus
+}
+
+export interface EnrichedWordDetail {
+  wordId: string
+  pronunciation: {
+    ipaUK: string
+    ipaUKSource: string
+    ipaUS: string
+    ipaUSSource: string
+    arpabetUS: string
+  }
+  exchange: Record<string, string>
+  synonyms: V3SynonymItem[]
+  nearSynonyms: V3SynonymItem[]
+  synonymStatus: VerificationStatus
+  antonyms: V3AntonymItem[]
+  antonymStatus: VerificationStatus
+  roots: {
+    roots: string[]
+    prefixes: string[]
+    suffixes: string[]
+    sameRootWords: string[]
+    rootNotes: string[]
+    status: VerificationStatus
+  }
+  etymology: {
+    originLanguage: string
+    originLanguageZh: string
+    stages: Array<{ relation: string; relationZh: string; language: string; languageZh: string; form: string }>
+    evolutionZh: string
+    source: string
+    status: VerificationStatus
+  }
+  derivatives: V3DerivativeItem[]
+  spellingConfusables: Array<{ word: string; source: string; status: VerificationStatus }>
+  homophones: Array<{ word: string; phonemes: string; ipaUS: string; note: string; status: VerificationStatus }>
+  soundConfusables: Array<{ word: string; phonemeDiff: string; ipaUS: string; note: string; status: VerificationStatus }>
+  collocations: V3CollocationItem[]
+  examples: V3ExampleItem[]
+  contexts: {
+    scenarios: string[]
+    businessUsage: string
+    grammarNotes: string
+    mnemonics: Array<{ id: string; type: string; content: string; source: string; status: VerificationStatus }>
+    discrimination: string[]
+  }
 }
 
 export interface VocabEdge {

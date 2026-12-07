@@ -50,15 +50,24 @@ function openWordInExplorer(wordId: string) {
 <template>
   <div class="home-page">
     <div class="home-container">
+      <!-- Auto-upgrade notification banner (when migrating from V1/V2 IndexedDB cache) -->
+      <div v-if="vocabStore.autoUpgradedNotice" class="upgrade-banner">
+        ✨ {{ vocabStore.autoUpgradedNotice }}
+      </div>
+
       <!-- Hero Banner -->
       <section class="hero-card">
         <div class="hero-main">
           <div class="hero-eyebrow">
-            <Sparkles :size="14" /> TOEIC + CET-4 结构化 3D 英语词汇复习系统 · V2
+            <Sparkles :size="14" /> TOEIC + CET-4 全量补全 3D 英语词汇复习系统 · V{{ vocabStore.datasetVersion }}
           </div>
           <h1>今天从哪一组单词开始？</h1>
           <p class="hero-desc">
-            已内置真实词库 <strong>{{ vocabStore.stats.wordCount.toLocaleString() }}</strong> 词（含 4 本教材来源与页码），按学习场景切分为小批量分组，<strong>3 次点击以内</strong>即可进入带朗读、对照卡片与自动测验的专注学习画面。
+            已全量补全真实词库 <strong>{{ vocabStore.stats.wordCount.toLocaleString() }}</strong> 词（其中
+            <strong>{{ (vocabStore.v3Manifest?.formalStudyReadyWords || 0).toLocaleString() }}</strong>
+            词达到正式学习标准，含英美 IPA、双语释义、搭配、真实历史词源与 ≥3 句原创例句；其余
+            <strong>{{ vocabStore.v3Manifest?.pendingEnrichmentWords || 0 }}</strong>
+            词进入待完善词库，不混入每日学习）。
           </p>
           <div class="hero-actions">
             <button class="btn btn-primary hero-cta" @click="startDailyNow">
@@ -216,6 +225,15 @@ function openWordInExplorer(wordId: string) {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+.upgrade-banner {
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #dcfce7;
+  border: 1px solid rgba(22, 163, 74, 0.38);
+  color: #15803d;
+  font-size: 12px;
+  font-weight: 600;
 }
 .hero-card {
   background: linear-gradient(135deg, #f0f9ff 0%, #ffffff 55%, #eef2ff 100%);

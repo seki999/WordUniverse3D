@@ -80,8 +80,9 @@ export class UniverseEngine {
   private monsterGroup: THREE.Group | null = null
   private monsterShakeFrames = 0
 
-  // Focused V2 Study Group mode (fixed camera, zero auto-drift, <=15 words)
+  // Focused V2/V3 Study Group mode (fixed camera, zero auto-drift, <=15 words)
   private isFocusedGroupMode = false
+  private focusedWordCaptions = new Map<string, string>()
   private focusedCameraPreset: [[number, number, number], [number, number, number]] = [
     [0, 12, 34],
     [0, 2, 0]
@@ -318,6 +319,16 @@ export class UniverseEngine {
     this.buildBatchedEdges('local', [])
 
     const wordIds = group.wordIds.slice(0, 15)
+    this.focusedWordCaptions.clear()
+    for (const wid of wordIds) {
+      const wn = wordMap.get(wid)
+      const shortZh = wn?.senses[0]?.meaningZh?.split(/[；;，,。]/)[0]?.trim()?.slice(0, 10) || ''
+      const ipa = wn?.phoneticUS || wn?.phoneticUK || ''
+      this.focusedWordCaptions.set(
+        wid,
+        shortZh ? `${wid} · ${shortZh}` : ipa ? `${wid} ${ipa}` : wid
+      )
+    }
     const nodes: NodePosition3D[] = []
     const edges: Array<{ source: string; target: string; type: RelationType }> = []
     const cat = group.category
@@ -591,15 +602,17 @@ export class UniverseEngine {
       })
       this.focusedCameraPreset = [[0, 11, 32], [0, 4.2, 0]]
     } else {
-      // Clean 2-row amphitheater layout for Daily Study, Mistake Review, Phrases, Sound/Homophone/Grammar
-      const cols = Math.min(5, Math.max(2, Math.ceil(wordIds.length / 2)))
+      // Clean 1-row (<=4 words) or 2-row amphitheater layout with generous horizontal spacing
+      const isSmall = wordIds.length <= 4
+      const cols = isSmall ? wordIds.length : Math.min(5, Math.max(2, Math.ceil(wordIds.length / 2)))
+      const xSpacing = isSmall ? 10.5 : 7.2
       wordIds.forEach((id, i) => {
-        const row = Math.floor(i / cols)
-        const col = i % cols
-        const countRow = Math.min(cols, wordIds.length - row * cols)
-        const x = (col - (countRow - 1) / 2) * 5.8
-        const y = row === 0 ? 5.2 : 1.2
-        const z = row === 0 ? -3.4 : 3.6
+        const row = isSmall ? 0 : Math.floor(i / cols)
+        const col = isSmall ? i : i % cols
+        const countRow = isSmall ? wordIds.length : Math.min(cols, wordIds.length - row * cols)
+        const x = (col - (countRow - 1) / 2) * xSpacing
+        const y = isSmall ? 3.2 : row === 0 ? 5.6 : 1.0
+        const z = isSmall ? 0 : row === 0 ? -3.4 : 3.8
         const color =
           cat === 'mistake_review'
             ? '#e11d48'
@@ -1187,7 +1200,7 @@ export class UniverseEngine {
           const isSel = n.id === this.selectedWordId
           slot.obj.visible = true
           slot.el.style.display = 'block'
-          slot.el.textContent = n.id
+          slot.el.textContent = this.focusedWordCaptions.get(n.id) || n.id
           slot.el.className = isSel ? 'wu-3d-label wu-3d-label-selected' : 'wu-3d-label'
           slot.obj.position.set(n.x, n.y + n.size + 1.15, n.z)
         } else {

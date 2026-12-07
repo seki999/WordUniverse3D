@@ -267,6 +267,24 @@ export const VERIFICATION_META: Record<VerificationStatus, VerificationMeta> = {
     isVerified: true,
     hint: '该词条或关系已经过人工校对确认'
   },
+  dictionary_verified: {
+    labelZh: '权威词典来源',
+    badgeClass: 'badge-verified',
+    isVerified: true,
+    hint: '匹配自开放权威词典 (OEWN / ipa-dict / ECDICT / CMUdict / Wiktionary)'
+  },
+  textbook_sourced: {
+    labelZh: '原版教材提取',
+    badgeClass: 'badge-verified',
+    isVerified: true,
+    hint: '直接提取自 TOEIC / CET-4 原始 PDF 教材并保留页码'
+  },
+  not_applicable: {
+    labelZh: '不适用',
+    badgeClass: 'badge-unverified',
+    isVerified: true,
+    hint: '语言学上该单词不适用此属性（与数据缺失严格区分）'
+  },
   needs_review: {
     labelZh: '待校对 (未验证)',
     badgeClass: 'badge-warn',

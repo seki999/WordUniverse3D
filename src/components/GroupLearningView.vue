@@ -21,7 +21,7 @@ import { useLearningStore } from '@/stores/learningStore'
 import { VERIFICATION_META } from '@/constants/relations'
 import { ROOT_ETYMOLOGY_EXHIBITS } from '@/constants/morphology'
 import { UniverseEngine } from '@/three/UniverseEngine'
-import { speechService, type BilingualQueueItem } from '@/services/speechService'
+import { speechService, type BilingualPhase, type BilingualQueueItem } from '@/services/speechService'
 import LearningNavigation from './LearningNavigation.vue'
 import ComparisonCard from './ComparisonCard.vue'
 import GroupQuiz from './GroupQuiz.vue'
@@ -46,12 +46,21 @@ const groupWords = computed(() =>
 const selectedWordId = ref<string | null>(null)
 const showQuiz = ref(false)
 
-// Bilingual continuous player state
+// Bilingual continuous player state (6-step: EN word -> ZH meaning -> EN coll -> ZH coll -> EN ex -> ZH ex)
 const playerState = ref<'idle' | 'playing' | 'paused'>('idle')
 const speakingWordId = ref<string | null>(null)
-const speakingPhase = ref<'en' | 'zh'>('en')
+const speakingPhase = ref<BilingualPhase>('en_word')
 const loopEnabled = ref(false)
 const includeChinese = ref(true)
+
+const PHASE_LABELS: Record<BilingualPhase, string> = {
+  en_word: '英文单词',
+  zh_meaning: '中文释义',
+  en_coll: '英文搭配',
+  zh_coll: '中文搭配',
+  en_ex: '英文例句',
+  zh_ex: '中文翻译'
+}
 
 const viewMode = computed({
   get: () => learningStore.preferences.learningViewMode,
@@ -112,6 +121,7 @@ watch([viewMode, showQuiz], () => {
 })
 
 onMounted(() => {
+  vocabStore.ensureV3DetailsLoaded()
   mountOrUpdate3D()
 })
 
@@ -130,13 +140,22 @@ function resetCamera() {
   engine?.resetFocusedCamera()
 }
 
-/* ===== BILINGUAL CONTINUOUS READING CONTROLS ===== */
+/* ===== 6-STEP BILINGUAL CONTINUOUS READING CONTROLS ===== */
 function buildQueueItems(): BilingualQueueItem[] {
-  return groupWords.value.map((w) => ({
-    wordId: w.id,
-    enText: w.word,
-    zhText: w.senses[0]?.meaningZh || ''
-  }))
+  return groupWords.value.map((w) => {
+    const det = vocabStore.getWordDetail(w.id)
+    const firstColl = det?.collocations?.[0]
+    const firstEx = det?.examples?.[0]
+    return {
+      wordId: w.id,
+      enText: w.word,
+      zhText: w.senses[0]?.meaningZh?.split(/[；;]/)[0] || '',
+      collocationEn: firstColl?.en,
+      collocationZh: firstColl?.zh,
+      exampleEn: firstEx?.en,
+      exampleZh: firstEx?.zh
+    }
+  })
 }
 
 function startOrResumeReading() {
@@ -336,7 +355,7 @@ function goNextGroup() {
               <Repeat :size="12" /> 循环
             </button>
             <span v-if="speakingWordId" class="now-tag">
-              朗读中：<strong>{{ speakingWordId }}</strong> ({{ speakingPhase === 'en' ? '英文' : '中文' }})
+              朗读中：<strong>{{ speakingWordId }}</strong> · {{ PHASE_LABELS[speakingPhase] }}
             </span>
           </div>
 
