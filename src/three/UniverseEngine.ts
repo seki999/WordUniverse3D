@@ -118,8 +118,8 @@ export class UniverseEngine {
     const height = Math.max(container.clientHeight, 240)
 
     this.scene = new THREE.Scene()
-    this.scene.background = new THREE.Color('#060914')
-    this.scene.fog = new THREE.FogExp2('#060914', 0.0028)
+    this.scene.background = new THREE.Color('#ffffff')
+    this.scene.fog = new THREE.FogExp2('#ffffff', 0.002)
 
     this.camera = new THREE.PerspectiveCamera(56, width / height, 0.5, 900)
     this.camera.position.set(0, 42, 115)
@@ -162,7 +162,7 @@ export class UniverseEngine {
     // Selection halo
     const haloGeo = new THREE.RingGeometry(1.6, 2.25, 28)
     const haloMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0x0284c7,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.9
@@ -206,10 +206,10 @@ export class UniverseEngine {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     const mat = new THREE.PointsMaterial({
-      color: 0x94a3b8,
-      size: this.lowPerformanceMode ? 1.0 : 1.3,
+      color: 0xcbd5e1,
+      size: this.lowPerformanceMode ? 1.1 : 1.4,
       transparent: true,
-      opacity: 0.55
+      opacity: 0.5
     })
     this.starfield = new THREE.Points(geo, mat)
     this.scene.add(this.starfield)
@@ -299,11 +299,11 @@ export class UniverseEngine {
 
       this.tmpColor.set(n.color)
       if (expandedSet && !isExpanded && this.currentSceneId === 'word_universe') {
-        // Softly dim unrelated background stars when a local 1-3 hop subgraph is expanded
-        this.tmpColor.multiplyScalar(0.32)
+        // Softly fade unrelated background nodes toward light slate when a local 1-3 hop subgraph is expanded
+        this.tmpColor.lerp(new THREE.Color('#e2e8f0'), 0.72)
       }
       if (isSelected) {
-        this.tmpColor.set('#ffffff')
+        this.tmpColor.set('#0284c7')
       }
       this.instancedMesh.setColorAt(i, this.tmpColor)
     }
@@ -365,7 +365,7 @@ export class UniverseEngine {
     const mat = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: kind === 'local' ? 0.92 : 0.42
+      opacity: kind === 'local' ? 0.95 : 0.55
     })
     const lines = new THREE.LineSegments(geo, mat)
     this.scene.add(lines)
@@ -501,10 +501,10 @@ export class UniverseEngine {
       for (const radius of [32, 56, 86]) {
         const ringGeo = new THREE.RingGeometry(radius - 0.15, radius + 0.15, 72)
         const ringMat = new THREE.MeshBasicMaterial({
-          color: 0x334155,
+          color: 0xcbd5e1,
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: 0.32
+          opacity: 0.65
         })
         const ring = new THREE.Mesh(ringGeo, ringMat)
         ring.rotation.x = Math.PI / 2
@@ -544,7 +544,7 @@ export class UniverseEngine {
       this.decorGroup.add(divider)
     } else if (sid === 'root_forest') {
       // Forest meadow grid + procedural trunks and canopies for each root family
-      const grid = new THREE.GridHelper(130, 26, 0x166534, 0x0f291e)
+      const grid = new THREE.GridHelper(130, 26, 0x86efac, 0xe2e8f0)
       this.decorGroup.add(grid)
 
       const families = data.rootFamilies
@@ -591,7 +591,7 @@ export class UniverseEngine {
         this.decorGroup.add(lbl)
       })
     } else if (sid === 'affix_factory') {
-      const floor = new THREE.GridHelper(120, 24, 0x0284c7, 0x0f172a)
+      const floor = new THREE.GridHelper(120, 24, 0x7dd3fc, 0xe2e8f0)
       this.decorGroup.add(floor)
       const laneLabels: Array<[string, number]> = [
         ['前缀车间 Prefix', -26],
@@ -610,7 +610,7 @@ export class UniverseEngine {
         )
       }
     } else if (sid === 'etymology_museum') {
-      const floor = new THREE.GridHelper(140, 28, 0xb45309, 0x1c1917)
+      const floor = new THREE.GridHelper(140, 28, 0xfcd34d, 0xe2e8f0)
       this.decorGroup.add(floor)
       // Central timeline spine
       const spine = new THREE.Mesh(
@@ -640,7 +640,7 @@ export class UniverseEngine {
         this.decorGroup.add(lbl)
       })
     } else if (sid === 'spelling_maze') {
-      const grid = new THREE.GridHelper(130, 26, 0x9333ea, 0x1e1b4b)
+      const grid = new THREE.GridHelper(130, 26, 0xc084fc, 0xe2e8f0)
       grid.position.y = -4
       this.decorGroup.add(grid)
       // Decorative translucent maze corridors
@@ -698,7 +698,7 @@ export class UniverseEngine {
       }
     } else if (sid === 'toeic_city') {
       // Illuminated 3D TOEIC Business City
-      const roadGrid = new THREE.GridHelper(110, 22, 0x334155, 0x0f172a)
+      const roadGrid = new THREE.GridHelper(110, 22, 0x94a3b8, 0xe2e8f0)
       this.decorGroup.add(roadGrid)
 
       for (const dist of TOEIC_CITY_DISTRICTS) {

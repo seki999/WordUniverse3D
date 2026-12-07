@@ -336,10 +336,10 @@ function startSpeakingMatch() {
 }
 .now-playing {
   font-size: 12px;
-  color: #bae6fd;
+  color: #0369a1;
 }
 .subtitle-box {
-  background: rgba(6, 9, 20, 0.78);
+  background: #f0f9ff;
   border: 1px solid var(--border-accent);
   border-radius: 9px;
   padding: 10px 12px;
@@ -361,19 +361,20 @@ function startSpeakingMatch() {
 }
 .feedback-line {
   font-size: 12px;
-  color: #fde047;
+  color: #b45309;
+  font-weight: 600;
 }
 .disclaimer-box {
   font-size: 11px;
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid rgba(217, 119, 6, 0.35);
   border-radius: 8px;
   padding: 7px 9px;
 }
 .match-result {
-  background: rgba(14, 116, 144, 0.18);
-  border: 1px solid rgba(6, 182, 212, 0.45);
+  background: #ecfeff;
+  border: 1px solid rgba(8, 145, 178, 0.4);
   border-radius: 8px;
   padding: 9px;
   display: flex;
@@ -381,7 +382,7 @@ function startSpeakingMatch() {
   gap: 4px;
 }
 .score-hi {
-  color: #67e8f9;
+  color: #0e7490;
   font-size: 16px;
 }
 .small-note {
@@ -390,7 +391,7 @@ function startSpeakingMatch() {
 }
 .err-line {
   font-size: 11px;
-  color: #fca5a5;
+  color: #b91c1c;
 }
 @media (max-width: 760px) {
   .audio-grid {

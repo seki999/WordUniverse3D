@@ -469,23 +469,23 @@ async function importUserBackup(ev: Event) {
   padding: 6px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: rgba(15, 23, 42, 0.7);
+  background: #f8fafc;
   color: var(--text-secondary);
   cursor: pointer;
 }
 .tab-btn.active {
-  background: rgba(56, 189, 248, 0.22);
+  background: #e0f2fe;
   border-color: var(--accent-blue);
-  color: #fff;
+  color: #0369a1;
   font-weight: 600;
 }
 .banner-msg {
   margin-bottom: 10px;
   padding: 8px 11px;
   border-radius: 8px;
-  background: rgba(14, 116, 144, 0.22);
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  color: #e0f2fe;
+  background: #e0f2fe;
+  border: 1px solid rgba(2, 132, 199, 0.38);
+  color: #0369a1;
 }
 .lookup-bar {
   display: flex;
@@ -522,7 +522,7 @@ async function importUserBackup(ev: Event) {
   gap: 7px;
 }
 .sub-box {
-  background: rgba(6, 9, 20, 0.55);
+  background: #ffffff;
   border: 1px solid var(--border-subtle);
   border-radius: 9px;
   padding: 9px;
@@ -547,7 +547,8 @@ async function importUserBackup(ev: Event) {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  background: rgba(15, 23, 42, 0.72);
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
 }
 .edge-info {
@@ -574,11 +575,11 @@ async function importUserBackup(ev: Event) {
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  background: rgba(15, 23, 42, 0.6);
-  color: #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
 }
 .file-drop:hover {
-  background: rgba(56, 189, 248, 0.14);
+  background: #e0f2fe;
 }
 .hint {
   font-size: 12px;
@@ -588,9 +589,9 @@ async function importUserBackup(ev: Event) {
   font-size: 12px;
   padding: 9px;
   border-radius: 8px;
-  background: rgba(22, 163, 74, 0.18);
-  border: 1px solid rgba(34, 197, 94, 0.45);
-  color: #bbf7d0;
+  background: #dcfce7;
+  border: 1px solid rgba(22, 163, 74, 0.35);
+  color: #15803d;
 }
 .btn-row {
   display: flex;

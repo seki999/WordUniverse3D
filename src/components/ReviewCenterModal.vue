@@ -300,14 +300,14 @@ function jumpWord(wordId: string) {
   padding: 6px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: rgba(15, 23, 42, 0.7);
+  background: #f8fafc;
   color: var(--text-secondary);
   cursor: pointer;
 }
 .tab-btn.active {
-  background: rgba(56, 189, 248, 0.22);
+  background: #e0f2fe;
   border-color: var(--accent-blue);
-  color: #fff;
+  color: #0369a1;
   font-weight: 600;
 }
 .stat-cards {
@@ -406,11 +406,12 @@ function jumpWord(wordId: string) {
 .spell-msg {
   font-size: 13px;
   font-weight: 600;
-  color: #fde047;
+  color: #b45309;
 }
 .answer-reveal {
   width: 100%;
-  background: rgba(6, 9, 20, 0.7);
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 12px;
   display: flex;

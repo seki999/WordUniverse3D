@@ -286,10 +286,10 @@ async function handleReset() {
   z-index: 30;
   max-height: 260px;
   overflow-y: auto;
-  background: #0b1326;
+  background: #ffffff;
   border: 1px solid var(--border-accent);
   border-radius: 10px;
-  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.14);
 }
 .search-item {
   width: 100%;
@@ -299,13 +299,13 @@ async function handleReset() {
   padding: 7px 10px;
   background: transparent;
   border: none;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
   color: var(--text-primary);
   cursor: pointer;
   text-align: left;
 }
 .search-item:hover {
-  background: rgba(56, 189, 248, 0.16);
+  background: #f0f9ff;
 }
 .word-name {
   font-weight: 600;
@@ -334,7 +334,7 @@ async function handleReset() {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
-  background: rgba(15, 23, 42, 0.7);
+  background: #f1f5f9;
   padding: 3px;
   border-radius: 9px;
 }
@@ -352,9 +352,10 @@ async function handleReset() {
   cursor: pointer;
 }
 .tab-btn.active {
-  background: rgba(56, 189, 248, 0.22);
-  color: #e0f2fe;
+  background: #ffffff;
+  color: #0369a1;
   font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 .scroll-body {
   overflow-y: auto;
@@ -380,7 +381,7 @@ async function handleReset() {
   cursor: pointer;
 }
 .relation-row:hover {
-  background: rgba(30, 41, 59, 0.65);
+  background: #f1f5f9;
 }
 .rel-name {
   flex: 1;

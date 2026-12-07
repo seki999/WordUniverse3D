@@ -184,7 +184,7 @@ defineExpose({ focusWord, resetCamera })
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #060914;
+  background: #ffffff;
 }
 .canvas-host {
   position: absolute;

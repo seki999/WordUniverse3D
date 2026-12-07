@@ -509,7 +509,7 @@ function focusDistrict(dist: (typeof TOEIC_CITY_DISTRICTS)[number]) {
   gap: 2px;
   padding: 6px 12px;
   border-radius: 9px;
-  background: rgba(15, 23, 42, 0.85);
+  background: #f8fafc;
   border: 1px solid var(--border-subtle);
   cursor: pointer;
 }
@@ -528,33 +528,33 @@ function focusDistrict(dist: (typeof TOEIC_CITY_DISTRICTS)[number]) {
   border-radius: 4px;
 }
 .char-same {
-  color: #e2e8f0;
+  color: #0f172a;
 }
 .char-changed {
-  color: #fde047;
-  background: rgba(234, 179, 8, 0.22);
+  color: #a16207;
+  background: #fef08a;
 }
 .char-added {
-  color: #4ade80;
-  background: rgba(34, 197, 94, 0.22);
+  color: #15803d;
+  background: #bbf7d0;
 }
 .char-removed {
-  color: #fca5a5;
-  background: rgba(239, 68, 68, 0.22);
+  color: #b91c1c;
+  background: #fecaca;
 }
 .vs-badge {
   font-size: 11px;
-  color: #d8b4fe;
+  color: #7e22ce;
   padding: 3px 8px;
   border-radius: 99px;
-  background: rgba(168, 85, 247, 0.2);
+  background: #f3e8ff;
 }
 .quiz-banner {
   font-size: 12px;
   padding: 5px 9px;
   border-radius: 7px;
-  background: rgba(59, 130, 246, 0.18);
-  color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 .museum-split {
   display: grid;
@@ -562,13 +562,14 @@ function focusDistrict(dist: (typeof TOEIC_CITY_DISTRICTS)[number]) {
   gap: 10px;
 }
 .museum-col {
-  background: rgba(15, 23, 42, 0.7);
+  background: #f8fafc;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 8px;
 }
 .mnemonic-col {
-  border-color: rgba(234, 179, 8, 0.35);
+  border-color: rgba(202, 138, 4, 0.35);
+  background: #fefce8;
 }
 .col-label {
   font-size: 11px;
@@ -582,13 +583,15 @@ function focusDistrict(dist: (typeof TOEIC_CITY_DISTRICTS)[number]) {
   gap: 6px;
 }
 .timeline-node {
-  background: rgba(30, 41, 59, 0.7);
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   padding: 5px 6px;
 }
 .timeline-node .era {
   font-size: 10px;
-  color: #fbbf24;
+  color: #b45309;
+  font-weight: 600;
 }
 .timeline-node .form {
   font-size: 11px;
@@ -600,7 +603,7 @@ function focusDistrict(dist: (typeof TOEIC_CITY_DISTRICTS)[number]) {
   color: var(--text-secondary);
 }
 .monster-hud {
-  border-color: rgba(244, 63, 94, 0.55);
+  border-color: rgba(225, 29, 72, 0.45);
 }
 .hp-wrap {
   display: flex;
@@ -611,10 +614,10 @@ function focusDistrict(dist: (typeof TOEIC_CITY_DISTRICTS)[number]) {
 .hp-bar {
   width: 120px;
   height: 9px;
-  background: rgba(15, 23, 42, 0.9);
+  background: #f1f5f9;
   border-radius: 99px;
   overflow: hidden;
-  border: 1px solid rgba(244, 63, 94, 0.45);
+  border: 1px solid rgba(225, 29, 72, 0.45);
 }
 .hp-fill {
   height: 100%;
@@ -622,7 +625,7 @@ function focusDistrict(dist: (typeof TOEIC_CITY_DISTRICTS)[number]) {
   transition: width 0.25s ease;
 }
 .combo-tag {
-  color: #fde047;
+  color: #b45309;
   font-weight: 700;
 }
 .battle-log {
@@ -630,7 +633,7 @@ function focusDistrict(dist: (typeof TOEIC_CITY_DISTRICTS)[number]) {
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: #fecdd3;
+  color: #be123c;
 }
 .battle-question {
   display: flex;

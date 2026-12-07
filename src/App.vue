@@ -163,7 +163,7 @@ onMounted(async () => {
 }
 .top-nav {
   height: 52px;
-  background: rgba(8, 13, 27, 0.96);
+  background: rgba(255, 255, 255, 0.96);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -214,7 +214,7 @@ onMounted(async () => {
   padding: 5px 9px;
   border-radius: 8px;
   border: 1px solid transparent;
-  background: rgba(15, 23, 42, 0.65);
+  background: #f1f5f9;
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 500;
@@ -223,13 +223,13 @@ onMounted(async () => {
   transition: all 0.14s ease;
 }
 .scene-tab:hover {
-  color: #fff;
-  background: rgba(30, 41, 59, 0.85);
+  color: var(--text-primary);
+  background: #e2e8f0;
 }
 .scene-tab.active {
-  color: #fff;
-  background: rgba(56, 189, 248, 0.2);
-  border-color: rgba(56, 189, 248, 0.6);
+  color: #0369a1;
+  background: #e0f2fe;
+  border-color: rgba(2, 132, 199, 0.55);
   font-weight: 700;
 }
 .global-actions {
@@ -267,7 +267,7 @@ onMounted(async () => {
   position: absolute;
   inset: 0;
   z-index: 50;
-  background: rgba(6, 9, 20, 0.82);
+  background: rgba(255, 255, 255, 0.86);
   backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
@@ -287,8 +287,8 @@ onMounted(async () => {
   font-size: 12px;
 }
 .error-card {
-  border-color: rgba(239, 68, 68, 0.65);
-  color: #fecaca;
+  border-color: rgba(220, 38, 38, 0.55);
+  color: #b91c1c;
 }
 .spin {
   animation: spin 1s linear infinite;

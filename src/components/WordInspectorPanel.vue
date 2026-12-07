@@ -366,7 +366,7 @@ function jumpToWord(partnerId: string) {
   gap: 4px;
 }
 .icon-btn {
-  background: rgba(30, 41, 59, 0.7);
+  background: #f8fafc;
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   border-radius: 7px;
@@ -378,12 +378,14 @@ function jumpToWord(partnerId: string) {
   cursor: pointer;
 }
 .icon-btn:hover {
-  color: #fff;
+  color: var(--text-primary);
+  background: #e0f2fe;
   border-color: var(--border-accent);
 }
 .icon-btn.starred {
-  color: #eab308;
-  border-color: rgba(234, 179, 8, 0.5);
+  color: #ca8a04;
+  border-color: rgba(202, 138, 4, 0.5);
+  background: #fefce8;
 }
 .audio-bar {
   display: grid;
@@ -391,8 +393,8 @@ function jumpToWord(partnerId: string) {
   gap: 6px;
 }
 .speech-feedback {
-  background: rgba(14, 116, 144, 0.2);
-  border: 1px solid rgba(6, 182, 212, 0.45);
+  background: #ecfeff;
+  border: 1px solid rgba(8, 145, 178, 0.35);
   border-radius: 8px;
   padding: 7px 9px;
 }
@@ -403,7 +405,7 @@ function jumpToWord(partnerId: string) {
 }
 .sf-score {
   font-weight: 700;
-  color: #67e8f9;
+  color: #0e7490;
 }
 .sf-disclaimer {
   font-size: 10px;
@@ -412,8 +414,8 @@ function jumpToWord(partnerId: string) {
 }
 .speech-error {
   font-size: 11px;
-  color: #fca5a5;
-  background: rgba(185, 28, 28, 0.2);
+  color: #b91c1c;
+  background: #fee2e2;
   border-radius: 7px;
   padding: 6px 8px;
 }
@@ -454,17 +456,17 @@ function jumpToWord(partnerId: string) {
   padding: 2px 7px;
   border-radius: 6px;
   font-size: 11px;
-  background: rgba(56, 189, 248, 0.16);
-  color: #bae6fd;
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid rgba(2, 132, 199, 0.3);
 }
 .topic-pill {
   padding: 2px 7px;
   border-radius: 6px;
   font-size: 11px;
-  background: rgba(234, 179, 8, 0.14);
-  color: #fef08a;
-  border: 1px solid rgba(234, 179, 8, 0.35);
+  background: #fef9c3;
+  color: #a16207;
+  border: 1px solid rgba(202, 138, 4, 0.32);
 }
 .empty-hint {
   font-size: 11px;
@@ -487,7 +489,7 @@ function jumpToWord(partnerId: string) {
 }
 .pos-tag {
   font-weight: 700;
-  color: #38bdf8;
+  color: #0284c7;
   font-size: 11px;
 }
 .meaning-zh {
@@ -502,8 +504,8 @@ function jumpToWord(partnerId: string) {
 .example-box {
   margin-top: 4px;
   font-size: 11px;
-  color: #cbd5e1;
-  background: rgba(15, 23, 42, 0.6);
+  color: #334155;
+  background: #f1f5f9;
   padding: 5px 7px;
   border-radius: 6px;
 }
@@ -524,22 +526,22 @@ function jumpToWord(partnerId: string) {
   font-weight: 600;
 }
 .affix-pill.pre {
-  background: rgba(59, 130, 246, 0.25);
-  color: #93c5fd;
+  background: #dbeafe;
+  color: #1d4ed8;
 }
 .affix-pill.stem {
-  background: rgba(249, 115, 22, 0.25);
-  color: #fdba74;
+  background: #ffedd5;
+  color: #c2410c;
 }
 .affix-pill.suf {
-  background: rgba(6, 182, 212, 0.25);
-  color: #67e8f9;
+  background: #cffafe;
+  color: #0e7490;
 }
 .ety-box,
 .mnemonic-item {
   margin-top: 6px;
   font-size: 11px;
-  color: #e2e8f0;
+  color: var(--text-primary);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -561,13 +563,13 @@ function jumpToWord(partnerId: string) {
 }
 .dim-bar-bg {
   height: 6px;
-  background: rgba(15, 23, 42, 0.9);
+  background: #e2e8f0;
   border-radius: 99px;
   overflow: hidden;
 }
 .dim-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, #38bdf8, #22c55e);
+  background: linear-gradient(90deg, #0284c7, #16a34a);
   border-radius: 99px;
   transition: width 0.25s ease;
 }
@@ -609,20 +611,20 @@ function jumpToWord(partnerId: string) {
   padding: 3px 7px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
-  background: rgba(15, 23, 42, 0.78);
-  color: #e2e8f0;
+  background: #ffffff;
+  color: var(--text-primary);
   font-size: 11px;
   cursor: pointer;
 }
 .partner-chip:hover {
   border-color: var(--accent-blue);
-  background: rgba(56, 189, 248, 0.18);
+  background: #f0f9ff;
 }
 .edge-pos {
   font-size: 10px;
-  color: #38bdf8;
+  color: #0284c7;
 }
 .unverified-icon {
-  color: #fbbf24;
+  color: #d97706;
 }
 </style>
