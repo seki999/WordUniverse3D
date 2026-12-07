@@ -1,0 +1,1029 @@
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
+import type { ExpandedSubgraph, NodePosition3D, SceneId } from '@/types/scene'
+import type { RelationType, RootFamily, VerificationStatus } from '@/types/vocabulary'
+import { RELATION_MAP } from '@/constants/relations'
+import { TOEIC_CITY_DISTRICTS } from '@/constants/morphology'
+
+export interface EngineCallbacks {
+  onSelectWord: (wordId: string) => void
+  onHoverWord?: (wordId: string | null) => void
+  onSelectDistrict?: (districtId: string, topics: string[]) => void
+  onSelectRootFamily?: (rootId: string) => void
+  onFpsUpdate?: (fps: number) => void
+}
+
+export interface EngineSceneData {
+  sceneId: SceneId
+  nodes: NodePosition3D[]
+  sceneEdges: Array<{
+    id: string
+    source: string
+    target: string
+    type: RelationType
+    status: VerificationStatus
+  }>
+  rootFamilies: RootFamily[]
+  affixPreview?: { prefix: string; root: string; suffix: string; matchedWord: string }
+  monsterHpRatio?: number
+}
+
+interface LabelSlot {
+  obj: CSS2DObject
+  el: HTMLDivElement
+  inUse: boolean
+}
+
+const MAX_NODES_CAPACITY = 20000
+
+/**
+ * High-performance Three.js WebGL + CSS2DRenderer engine supporting 5,000–20,000 vocabulary nodes.
+ * - Uses a single InstancedMesh for all vocabulary nodes (1 draw call)
+ * - Uses batched LineSegments for edges
+ * - Uses LOD geometry switching & Low-Performance Compatibility Mode
+ * - Uses a pooled, camera-frustum-culled CSS2D label manager (max 32 labels normal / 12 low-perf)
+ */
+export class UniverseEngine {
+  private container: HTMLElement
+  private callbacks: EngineCallbacks
+  private scene: THREE.Scene
+  private camera: THREE.PerspectiveCamera
+  private renderer: THREE.WebGLRenderer
+  private labelRenderer: CSS2DRenderer
+  private controls: OrbitControls
+
+  private lowPerformanceMode = false
+  private currentSceneId: SceneId = 'word_universe'
+  private instancedMesh: THREE.InstancedMesh | null = null
+  private nodeList: NodePosition3D[] = []
+  private nodeIndexMap = new Map<string, number>()
+
+  private sceneEdgesLines: THREE.LineSegments | null = null
+  private localEdgesLines: THREE.LineSegments | null = null
+  private decorGroup = new THREE.Group()
+  private landmarkLabels: CSS2DObject[] = []
+  private starfield: THREE.Points | null = null
+
+  // Selection highlight ring
+  private selectionHalo: THREE.Mesh
+  private selectedWordId: string | null = null
+  private expandedSubgraph: ExpandedSubgraph | null = null
+
+  // Pooled CSS2D labels for nodes
+  private labelPool: LabelSlot[] = []
+  private lastLabelUpdateTs = 0
+
+  // Monster Arena animated boss refs
+  private monsterGroup: THREE.Group | null = null
+  private monsterShakeFrames = 0
+
+  // Sound lab animated rings
+  private animatedRings: THREE.Mesh[] = []
+
+  // Affix factory block group
+  private affixBlockGroup: THREE.Group | null = null
+
+  // Camera animation target
+  private flyTargetPos: THREE.Vector3 | null = null
+  private flyLookAt: THREE.Vector3 | null = null
+
+  // Raycasting
+  private raycaster = new THREE.Raycaster()
+  private pointer = new THREE.Vector2(-999, -999)
+  private pointerDownPos = { x: 0, y: 0 }
+  private hoveredIndex = -1
+  private lastRaycastTs = 0
+
+  // Loop & FPS
+  private rafId = 0
+  private disposed = false
+  private frameCount = 0
+  private fpsWindowStart = performance.now()
+  private resizeObserver: ResizeObserver
+
+  // Scratch math objects to eliminate GC churn
+  private dummy = new THREE.Object3D()
+  private tmpColor = new THREE.Color()
+  private tmpVec = new THREE.Vector3()
+  private frustum = new THREE.Frustum()
+  private projScreenMatrix = new THREE.Matrix4()
+
+  constructor(container: HTMLElement, callbacks: EngineCallbacks, lowPerformanceMode = false) {
+    this.container = container
+    this.callbacks = callbacks
+    this.lowPerformanceMode = lowPerformanceMode
+
+    const width = Math.max(container.clientWidth, 320)
+    const height = Math.max(container.clientHeight, 240)
+
+    this.scene = new THREE.Scene()
+    this.scene.background = new THREE.Color('#060914')
+    this.scene.fog = new THREE.FogExp2('#060914', 0.0028)
+
+    this.camera = new THREE.PerspectiveCamera(56, width / height, 0.5, 900)
+    this.camera.position.set(0, 42, 115)
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !lowPerformanceMode,
+      powerPreference: lowPerformanceMode ? 'low-power' : 'high-performance'
+    })
+    this.renderer.setPixelRatio(lowPerformanceMode ? 1 : Math.min(window.devicePixelRatio || 1, 2))
+    this.renderer.setSize(width, height)
+    this.renderer.domElement.style.display = 'block'
+    container.appendChild(this.renderer.domElement)
+
+    this.labelRenderer = new CSS2DRenderer()
+    this.labelRenderer.setSize(width, height)
+    this.labelRenderer.domElement.style.position = 'absolute'
+    this.labelRenderer.domElement.style.top = '0'
+    this.labelRenderer.domElement.style.left = '0'
+    this.labelRenderer.domElement.style.pointerEvents = 'none'
+    container.appendChild(this.labelRenderer.domElement)
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement)
+    this.controls.enableDamping = true
+    this.controls.dampingFactor = 0.06
+    this.controls.maxDistance = 360
+    this.controls.minDistance = 4
+
+    // Lighting
+    const ambient = new THREE.AmbientLight(0xdbeafe, 0.85)
+    this.scene.add(ambient)
+    const dirLight1 = new THREE.DirectionalLight(0x93c5fd, 1.15)
+    dirLight1.position.set(60, 90, 60)
+    this.scene.add(dirLight1)
+    const dirLight2 = new THREE.DirectionalLight(0xf472b6, 0.55)
+    dirLight2.position.set(-70, -30, -50)
+    this.scene.add(dirLight2)
+
+    this.scene.add(this.decorGroup)
+
+    // Selection halo
+    const haloGeo = new THREE.RingGeometry(1.6, 2.25, 28)
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9
+    })
+    this.selectionHalo = new THREE.Mesh(haloGeo, haloMat)
+    this.selectionHalo.visible = false
+    this.scene.add(this.selectionHalo)
+
+    this.buildStarfield()
+    this.initLabelPool()
+    this.rebuildInstancedMesh()
+
+    // Pointer events
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown)
+    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp)
+    this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove)
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize())
+    this.resizeObserver.observe(this.container)
+
+    this.animate()
+  }
+
+  private buildStarfield() {
+    if (this.starfield) {
+      this.scene.remove(this.starfield)
+      this.starfield.geometry.dispose()
+      ;(this.starfield.material as THREE.Material).dispose()
+      this.starfield = null
+    }
+    const count = this.lowPerformanceMode ? 450 : 1800
+    const positions = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) {
+      const r = 180 + Math.random() * 240
+      const theta = Math.random() * Math.PI * 2
+      const phi = Math.acos(2 * Math.random() - 1)
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta)
+      positions[i * 3 + 1] = r * Math.cos(phi)
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta)
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const mat = new THREE.PointsMaterial({
+      color: 0x94a3b8,
+      size: this.lowPerformanceMode ? 1.0 : 1.3,
+      transparent: true,
+      opacity: 0.55
+    })
+    this.starfield = new THREE.Points(geo, mat)
+    this.scene.add(this.starfield)
+  }
+
+  private initLabelPool() {
+    const poolSize = 36
+    for (let i = 0; i < poolSize; i++) {
+      const el = document.createElement('div')
+      el.className = 'wu-3d-label'
+      el.style.display = 'none'
+      const obj = new CSS2DObject(el)
+      obj.visible = false
+      this.scene.add(obj)
+      this.labelPool.push({ obj, el, inUse: false })
+    }
+  }
+
+  private rebuildInstancedMesh() {
+    if (this.instancedMesh) {
+      this.scene.remove(this.instancedMesh)
+      this.instancedMesh.geometry.dispose()
+      ;(this.instancedMesh.material as THREE.Material).dispose()
+    }
+    // LOD geometry: lightweight octahedron in low-perf mode, smooth sphere in normal mode
+    const geo = this.lowPerformanceMode
+      ? new THREE.OctahedronGeometry(0.95, 1)
+      : new THREE.SphereGeometry(0.95, 14, 10)
+    const mat = this.lowPerformanceMode
+      ? new THREE.MeshBasicMaterial({ color: 0xffffff })
+      : new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: 0.35,
+          metalness: 0.15
+        })
+
+    this.instancedMesh = new THREE.InstancedMesh(geo, mat, MAX_NODES_CAPACITY)
+    this.instancedMesh.count = 0
+    this.instancedMesh.frustumCulled = false
+    this.scene.add(this.instancedMesh)
+  }
+
+  public setLowPerformanceMode(enabled: boolean) {
+    if (this.lowPerformanceMode === enabled) return
+    this.lowPerformanceMode = enabled
+    this.renderer.setPixelRatio(enabled ? 1 : Math.min(window.devicePixelRatio || 1, 2))
+    this.buildStarfield()
+    this.rebuildInstancedMesh()
+    this.applyNodeInstances()
+    this.updateVisibleLabels(true)
+  }
+
+  public loadSceneData(data: EngineSceneData) {
+    const sceneChanged = this.currentSceneId !== data.sceneId
+    this.currentSceneId = data.sceneId
+    this.nodeList = data.nodes.slice(0, MAX_NODES_CAPACITY)
+    this.nodeIndexMap.clear()
+    this.nodeList.forEach((n, idx) => this.nodeIndexMap.set(n.id, idx))
+
+    this.applyNodeInstances()
+    this.buildBatchedEdges('scene', data.sceneEdges)
+    this.buildSceneDecor(data)
+
+    if (sceneChanged) {
+      this.resetCameraForScene(data.sceneId)
+    }
+    this.updateSelectionVisuals()
+    this.updateVisibleLabels(true)
+  }
+
+  private applyNodeInstances() {
+    if (!this.instancedMesh) return
+    const expandedSet = this.expandedSubgraph ? new Set(this.expandedSubgraph.nodeIds) : null
+    const count = this.nodeList.length
+    this.instancedMesh.count = count
+
+    for (let i = 0; i < count; i++) {
+      const n = this.nodeList[i]
+      const isSelected = n.id === this.selectedWordId
+      const isExpanded = expandedSet ? expandedSet.has(n.id) : false
+      const scale = isSelected ? n.size * 1.85 : isExpanded ? n.size * 1.28 : n.size
+
+      this.dummy.position.set(n.x, n.y, n.z)
+      this.dummy.scale.setScalar(scale)
+      this.dummy.updateMatrix()
+      this.instancedMesh.setMatrixAt(i, this.dummy.matrix)
+
+      this.tmpColor.set(n.color)
+      if (expandedSet && !isExpanded && this.currentSceneId === 'word_universe') {
+        // Softly dim unrelated background stars when a local 1-3 hop subgraph is expanded
+        this.tmpColor.multiplyScalar(0.32)
+      }
+      if (isSelected) {
+        this.tmpColor.set('#ffffff')
+      }
+      this.instancedMesh.setColorAt(i, this.tmpColor)
+    }
+    this.instancedMesh.instanceMatrix.needsUpdate = true
+    if (this.instancedMesh.instanceColor) this.instancedMesh.instanceColor.needsUpdate = true
+  }
+
+  private buildBatchedEdges(
+    kind: 'scene' | 'local',
+    edges: Array<{ source: string; target: string; type: RelationType }>
+  ) {
+    const existing = kind === 'scene' ? this.sceneEdgesLines : this.localEdgesLines
+    if (existing) {
+      this.scene.remove(existing)
+      existing.geometry.dispose()
+      ;(existing.material as THREE.Material).dispose()
+      if (kind === 'scene') this.sceneEdgesLines = null
+      else this.localEdgesLines = null
+    }
+
+    if (!edges.length) return
+    const cap = this.lowPerformanceMode ? Math.min(edges.length, 450) : Math.min(edges.length, 2400)
+    const positions = new Float32Array(cap * 6)
+    const colors = new Float32Array(cap * 6)
+    let written = 0
+
+    for (let i = 0; i < edges.length && written < cap; i++) {
+      const e = edges[i]
+      const sIdx = this.nodeIndexMap.get(e.source)
+      const tIdx = this.nodeIndexMap.get(e.target)
+      if (sIdx === undefined || tIdx === undefined) continue
+      const s = this.nodeList[sIdx]
+      const t = this.nodeList[tIdx]
+      const relColor = RELATION_MAP[e.type]?.color || '#94a3b8'
+      this.tmpColor.set(relColor)
+
+      const offset = written * 6
+      positions[offset] = s.x
+      positions[offset + 1] = s.y
+      positions[offset + 2] = s.z
+      positions[offset + 3] = t.x
+      positions[offset + 4] = t.y
+      positions[offset + 5] = t.z
+
+      colors[offset] = this.tmpColor.r
+      colors[offset + 1] = this.tmpColor.g
+      colors[offset + 2] = this.tmpColor.b
+      colors[offset + 3] = this.tmpColor.r
+      colors[offset + 4] = this.tmpColor.g
+      colors[offset + 5] = this.tmpColor.b
+      written++
+    }
+
+    if (written === 0) return
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(positions.subarray(0, written * 6), 3))
+    geo.setAttribute('color', new THREE.BufferAttribute(colors.subarray(0, written * 6), 3))
+
+    const mat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: kind === 'local' ? 0.92 : 0.42
+    })
+    const lines = new THREE.LineSegments(geo, mat)
+    this.scene.add(lines)
+    if (kind === 'scene') this.sceneEdgesLines = lines
+    else this.localEdgesLines = lines
+  }
+
+  public setExpandedSubgraph(subgraph: ExpandedSubgraph | null) {
+    this.expandedSubgraph = subgraph
+    this.selectedWordId = subgraph?.centerId || null
+    this.applyNodeInstances()
+    this.buildBatchedEdges('local', subgraph ? subgraph.edges : [])
+    this.updateSelectionVisuals()
+    this.updateVisibleLabels(true)
+  }
+
+  public focusWord(wordId: string) {
+    this.selectedWordId = wordId
+    const idx = this.nodeIndexMap.get(wordId)
+    if (idx !== undefined) {
+      const n = this.nodeList[idx]
+      const target = new THREE.Vector3(n.x, n.y, n.z)
+      const dir = this.camera.position.clone().sub(this.controls.target).normalize()
+      if (dir.lengthSq() < 0.001) dir.set(0, 0.35, 1).normalize()
+      this.flyLookAt = target
+      this.flyTargetPos = target.clone().add(dir.multiplyScalar(28)).add(new THREE.Vector3(0, 6, 0))
+    }
+    this.updateSelectionVisuals()
+    this.updateVisibleLabels(true)
+  }
+
+  public focusPosition(x: number, y: number, z: number, distance = 34) {
+    const target = new THREE.Vector3(x, y, z)
+    this.flyLookAt = target
+    this.flyTargetPos = new THREE.Vector3(x + distance * 0.55, y + distance * 0.55, z + distance * 0.8)
+  }
+
+  public triggerMonsterHit(hpRatio: number) {
+    this.monsterShakeFrames = 18
+    if (this.monsterGroup) {
+      const clamped = Math.max(0.25, hpRatio)
+      this.monsterGroup.scale.setScalar(0.55 + clamped * 0.7)
+    }
+  }
+
+  public updateAffixBlocks(prefix: string, root: string, suffix: string, matchedWord: string) {
+    if (this.currentSceneId !== 'affix_factory') return
+    if (this.affixBlockGroup) {
+      this.disposeGroupChildren(this.affixBlockGroup)
+      this.decorGroup.remove(this.affixBlockGroup)
+    }
+    this.affixBlockGroup = new THREE.Group()
+    this.affixBlockGroup.position.set(0, 11, 24)
+
+    const blocks: Array<{ text: string; color: number; x: number; label: string }> = [
+      { text: prefix || '(无前缀)', color: 0x3b82f6, x: -7, label: '前缀 Prefix' },
+      { text: root || '(词根/词干)', color: 0xf97316, x: 0, label: '词根 Root' },
+      { text: suffix || '(无后缀)', color: 0x06b6d4, x: 7, label: '后缀 Suffix' }
+    ]
+
+    for (const b of blocks) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(5.2, 3.2, 3.2),
+        new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.3, metalness: 0.25 })
+      )
+      mesh.position.set(b.x, 0, 0)
+      this.affixBlockGroup.add(mesh)
+      const lbl = this.createLandmarkLabel(`${b.label}: ${b.text}`, b.x, 2.7, 0, 'wu-landmark-pill')
+      this.affixBlockGroup.add(lbl)
+    }
+
+    if (matchedWord) {
+      const resLbl = this.createLandmarkLabel(`拼装结果 → ${matchedWord}`, 0, -3.2, 0, 'wu-landmark-highlight')
+      this.affixBlockGroup.add(resLbl)
+    }
+    this.decorGroup.add(this.affixBlockGroup)
+  }
+
+  private updateSelectionVisuals() {
+    if (!this.selectedWordId) {
+      this.selectionHalo.visible = false
+      return
+    }
+    const idx = this.nodeIndexMap.get(this.selectedWordId)
+    if (idx === undefined) {
+      this.selectionHalo.visible = false
+      return
+    }
+    const n = this.nodeList[idx]
+    this.selectionHalo.position.set(n.x, n.y, n.z)
+    this.selectionHalo.scale.setScalar(Math.max(1.2, n.size * 1.15))
+    this.selectionHalo.visible = true
+  }
+
+  private disposeGroupChildren(group: THREE.Object3D) {
+    while (group.children.length > 0) {
+      const child = group.children[0]
+      group.remove(child)
+      if (child instanceof CSS2DObject) {
+        child.element?.remove()
+      }
+      if (child.children?.length) {
+        this.disposeGroupChildren(child)
+      }
+      if ((child as THREE.Mesh).geometry) (child as THREE.Mesh).geometry.dispose()
+      const mat = (child as THREE.Mesh).material
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+      else if (mat) mat.dispose()
+    }
+  }
+
+  private createLandmarkLabel(text: string, x: number, y: number, z: number, className = 'wu-landmark'): CSS2DObject {
+    const el = document.createElement('div')
+    el.className = className
+    el.textContent = text
+    const obj = new CSS2DObject(el)
+    obj.position.set(x, y, z)
+    this.landmarkLabels.push(obj)
+    return obj
+  }
+
+  private buildSceneDecor(data: EngineSceneData) {
+    this.disposeGroupChildren(this.decorGroup)
+    this.landmarkLabels = []
+    this.animatedRings = []
+    this.monsterGroup = null
+    this.affixBlockGroup = null
+
+    const sid = data.sceneId
+
+    if (sid === 'word_universe') {
+      // Subtle galactic orbital rings
+      for (const radius of [32, 56, 86]) {
+        const ringGeo = new THREE.RingGeometry(radius - 0.15, radius + 0.15, 72)
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0x334155,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.32
+        })
+        const ring = new THREE.Mesh(ringGeo, ringMat)
+        ring.rotation.x = Math.PI / 2
+        this.decorGroup.add(ring)
+      }
+    } else if (sid === 'synonym_galaxy') {
+      for (const r of [18, 36, 56]) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(r - 0.25, r + 0.25, 64),
+          new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide, transparent: true, opacity: 0.22 })
+        )
+        ring.rotation.x = Math.PI / 2
+        this.decorGroup.add(ring)
+      }
+    } else if (sid === 'antonym_world') {
+      // Twin opposing crystal poles
+      const leftPole = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(5.5, 1),
+        new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0369a1, wireframe: true })
+      )
+      leftPole.position.set(-28, 0, 0)
+      this.decorGroup.add(leftPole)
+      this.decorGroup.add(this.createLandmarkLabel('正向 / 极点 A', -28, 8.5, 0, 'wu-landmark-pill'))
+
+      const rightPole = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(5.5, 1),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, wireframe: true })
+      )
+      rightPole.position.set(28, 0, 0)
+      this.decorGroup.add(rightPole)
+      this.decorGroup.add(this.createLandmarkLabel('对立 / 极点 B', 28, 8.5, 0, 'wu-landmark-pill'))
+
+      const divider = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.4, 52),
+        new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
+      )
+      this.decorGroup.add(divider)
+    } else if (sid === 'root_forest') {
+      // Forest meadow grid + procedural trunks and canopies for each root family
+      const grid = new THREE.GridHelper(130, 26, 0x166534, 0x0f291e)
+      this.decorGroup.add(grid)
+
+      const families = data.rootFamilies
+      const cols = Math.ceil(Math.sqrt(Math.max(families.length, 1)))
+      const spacing = 26
+      families.forEach((rf, fi) => {
+        const row = Math.floor(fi / cols)
+        const col = fi % cols
+        const tx = (col - (cols - 1) / 2) * spacing
+        const tz = (row - (Math.ceil(families.length / cols) - 1) / 2) * spacing
+
+        const trunk = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.85, 1.45, 9.5, 10),
+          new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 })
+        )
+        trunk.position.set(tx, 4.75, tz)
+        this.decorGroup.add(trunk)
+
+        const canopy = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(6.8, 1),
+          new THREE.MeshStandardMaterial({
+            color: 0x15803d,
+            transparent: true,
+            opacity: 0.22,
+            wireframe: this.lowPerformanceMode
+          })
+        )
+        canopy.position.set(tx, 10.5, tz)
+        this.decorGroup.add(canopy)
+
+        const lbl = this.createLandmarkLabel(
+          `🌳 ${rf.id}「${rf.meaningZh}」(${rf.members.length}词)`,
+          tx,
+          1.4,
+          tz,
+          'wu-landmark-root'
+        )
+        lbl.element.style.pointerEvents = 'auto'
+        lbl.element.style.cursor = 'pointer'
+        lbl.element.onclick = () => {
+          this.focusPosition(tx, 9, tz, 24)
+          this.callbacks.onSelectRootFamily?.(rf.id)
+        }
+        this.decorGroup.add(lbl)
+      })
+    } else if (sid === 'affix_factory') {
+      const floor = new THREE.GridHelper(120, 24, 0x0284c7, 0x0f172a)
+      this.decorGroup.add(floor)
+      const laneLabels: Array<[string, number]> = [
+        ['前缀车间 Prefix', -26],
+        ['复合构词产线 Prefix+Root+Suffix', 0],
+        ['后缀车间 Suffix', 26]
+      ]
+      for (const [title, x] of laneLabels) {
+        this.decorGroup.add(this.createLandmarkLabel(title, x, 13, -18, 'wu-landmark-pill'))
+      }
+      if (data.affixPreview) {
+        this.updateAffixBlocks(
+          data.affixPreview.prefix,
+          data.affixPreview.root,
+          data.affixPreview.suffix,
+          data.affixPreview.matchedWord
+        )
+      }
+    } else if (sid === 'etymology_museum') {
+      const floor = new THREE.GridHelper(140, 28, 0xb45309, 0x1c1917)
+      this.decorGroup.add(floor)
+      // Central timeline spine
+      const spine = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 0.35, 115),
+        new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0x78350f })
+      )
+      spine.position.set(0, 0.2, 0)
+      this.decorGroup.add(spine)
+
+      data.rootFamilies.forEach((rf, fi) => {
+        const side = fi % 2 === 0 ? -1 : 1
+        const hallZ = (Math.floor(fi / 2) - data.rootFamilies.length / 4) * 18
+        const pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.1, 1.3, 10, 12),
+          new THREE.MeshStandardMaterial({ color: 0x451a03, metalness: 0.2, roughness: 0.5 })
+        )
+        pillar.position.set(side * 8.5, 5, hallZ)
+        this.decorGroup.add(pillar)
+
+        const lbl = this.createLandmarkLabel(`🏛️ 词源展柜: ${rf.id} (${rf.meaningZh})`, side * 8.5, 11, hallZ, 'wu-landmark-pill')
+        lbl.element.style.pointerEvents = 'auto'
+        lbl.element.style.cursor = 'pointer'
+        lbl.element.onclick = () => {
+          this.focusPosition(side * 14, 5, hallZ, 22)
+          this.callbacks.onSelectRootFamily?.(rf.id)
+        }
+        this.decorGroup.add(lbl)
+      })
+    } else if (sid === 'spelling_maze') {
+      const grid = new THREE.GridHelper(130, 26, 0x9333ea, 0x1e1b4b)
+      grid.position.y = -4
+      this.decorGroup.add(grid)
+      // Decorative translucent maze corridors
+      const wallMat = new THREE.MeshBasicMaterial({
+        color: 0x7e22ce,
+        transparent: true,
+        opacity: 0.13,
+        side: THREE.DoubleSide
+      })
+      for (let i = -3; i <= 3; i++) {
+        const wall = new THREE.Mesh(new THREE.PlaneGeometry(110, 4.5), wallMat)
+        wall.position.set(0, -1.75, i * 16)
+        this.decorGroup.add(wall)
+      }
+    } else if (sid === 'sound_lab') {
+      // Concentric glowing acoustic waveform rings
+      for (let r = 1; r <= 7; r++) {
+        const torus = new THREE.Mesh(
+          new THREE.TorusGeometry(r * 11, 0.16, 10, 72),
+          new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.35 })
+        )
+        torus.rotation.x = Math.PI / 2
+        this.decorGroup.add(torus)
+        this.animatedRings.push(torus)
+      }
+      this.decorGroup.add(this.createLandmarkLabel('🔊 声音实验室声波中心', 0, 4.5, 0, 'wu-landmark-pill'))
+    } else if (sid === 'word_evolution') {
+      // Double-helix guide rings
+      for (let i = -3; i <= 3; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(22, 0.14, 8, 64),
+          new THREE.MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.2 })
+        )
+        ring.rotation.x = Math.PI / 2
+        ring.position.y = i * 16
+        this.decorGroup.add(ring)
+      }
+    } else if (sid === 'polysemy_portal') {
+      // 6 dimensional torus portals around origin
+      const portalColors = [0xec4899, 0x38bdf8, 0x22c55e, 0xf59e0b, 0xa855f7, 0x06b6d4]
+      for (let i = 0; i < 6; i++) {
+        const angle = (i / 6) * Math.PI * 2
+        const torus = new THREE.Mesh(
+          new THREE.TorusGeometry(4.2, 0.25, 12, 36),
+          new THREE.MeshStandardMaterial({
+            color: portalColors[i],
+            emissive: portalColors[i],
+            emissiveIntensity: 0.45
+          })
+        )
+        torus.position.set(Math.cos(angle) * 16, 2, Math.sin(angle) * 16)
+        torus.lookAt(0, 2, 0)
+        this.decorGroup.add(torus)
+        this.animatedRings.push(torus)
+      }
+    } else if (sid === 'toeic_city') {
+      // Illuminated 3D TOEIC Business City
+      const roadGrid = new THREE.GridHelper(110, 22, 0x334155, 0x0f172a)
+      this.decorGroup.add(roadGrid)
+
+      for (const dist of TOEIC_CITY_DISTRICTS) {
+        const [bx, , bz] = dist.position
+        const [w, h, d] = dist.size
+        const building = new THREE.Mesh(
+          new THREE.BoxGeometry(w, h, d),
+          new THREE.MeshStandardMaterial({
+            color: new THREE.Color(dist.color),
+            transparent: true,
+            opacity: 0.32,
+            roughness: 0.25,
+            metalness: 0.45
+          })
+        )
+        building.position.set(bx, h / 2, bz)
+        this.decorGroup.add(building)
+
+        const wire = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)),
+          new THREE.LineBasicMaterial({ color: dist.color, transparent: true, opacity: 0.85 })
+        )
+        wire.position.set(bx, h / 2, bz)
+        this.decorGroup.add(wire)
+
+        const lbl = this.createLandmarkLabel(`${dist.icon} ${dist.nameZh}`, bx, h + 2.5, bz, 'wu-landmark-city')
+        lbl.element.style.pointerEvents = 'auto'
+        lbl.element.style.cursor = 'pointer'
+        lbl.element.onclick = () => {
+          this.focusPosition(bx, h * 0.55, bz, 34)
+          this.callbacks.onSelectDistrict?.(dist.id, dist.topics)
+        }
+        this.decorGroup.add(lbl)
+      }
+    } else if (sid === 'monster_arena') {
+      // Colosseum ring + 3D procedural Forgetting Monster Boss
+      const arenaRing = new THREE.Mesh(
+        new THREE.RingGeometry(13, 22, 48),
+        new THREE.MeshBasicMaterial({ color: 0xf43f5e, side: THREE.DoubleSide, transparent: true, opacity: 0.18 })
+      )
+      arenaRing.rotation.x = Math.PI / 2
+      this.decorGroup.add(arenaRing)
+
+      const monster = new THREE.Group()
+      const core = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(5.2, 1),
+        new THREE.MeshStandardMaterial({
+          color: 0xe11d48,
+          emissive: 0x881337,
+          roughness: 0.3,
+          metalness: 0.35
+        })
+      )
+      monster.add(core)
+
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a })
+      const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.8, 10, 10), eyeMat)
+      leftEye.position.set(-1.9, 1.3, 4.4)
+      const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.8, 10, 10), eyeMat)
+      rightEye.position.set(1.9, 1.3, 4.4)
+      monster.add(leftEye, rightEye)
+
+      for (let i = 0; i < 6; i++) {
+        const shard = new THREE.Mesh(
+          new THREE.ConeGeometry(1.1, 3.4, 5),
+          new THREE.MeshStandardMaterial({ color: 0x9f1239, emissive: 0x4c0519 })
+        )
+        const a = (i / 6) * Math.PI * 2
+        shard.position.set(Math.cos(a) * 7.2, Math.sin(a * 2) * 2.2, Math.sin(a) * 7.2)
+        shard.rotation.z = a
+        monster.add(shard)
+      }
+
+      monster.position.set(0, 6.5, 0)
+      const hpRatio = data.monsterHpRatio ?? 1
+      monster.scale.setScalar(0.55 + Math.max(0.25, hpRatio) * 0.7)
+      this.monsterGroup = monster
+      this.decorGroup.add(monster)
+      this.decorGroup.add(this.createLandmarkLabel('👾 遗忘怪兽 BOSS', 0, 14.5, 0, 'wu-landmark-boss'))
+    }
+  }
+
+  public resetCameraForScene(sceneId: SceneId) {
+    this.flyTargetPos = null
+    this.flyLookAt = null
+    const presets: Record<SceneId, [[number, number, number], [number, number, number]]> = {
+      word_universe: [[0, 46, 118], [0, 0, 0]],
+      synonym_galaxy: [[0, 48, 86], [0, 0, 0]],
+      antonym_world: [[0, 22, 82], [0, 0, 0]],
+      root_forest: [[0, 34, 68], [0, 6, 0]],
+      affix_factory: [[0, 28, 66], [0, 6, 0]],
+      etymology_museum: [[0, 24, 64], [0, 4, 0]],
+      spelling_maze: [[0, 42, 68], [0, 0, 0]],
+      sound_lab: [[0, 44, 72], [0, 0, 0]],
+      word_evolution: [[0, 28, 64], [0, 0, 0]],
+      polysemy_portal: [[0, 22, 46], [0, 2, 0]],
+      toeic_city: [[48, 44, 58], [0, 6, 0]],
+      monster_arena: [[0, 18, 42], [0, 6, 0]]
+    }
+    const [pos, target] = presets[sceneId] || presets.word_universe
+    this.camera.position.set(...pos)
+    this.controls.target.set(...target)
+    this.controls.update()
+  }
+
+  private updateVisibleLabels(force = false) {
+    const now = performance.now()
+    if (!force && now - this.lastLabelUpdateTs < (this.lowPerformanceMode ? 240 : 120)) return
+    this.lastLabelUpdateTs = now
+
+    const maxVisible = this.lowPerformanceMode ? 12 : 30
+    this.camera.updateMatrixWorld()
+    this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+    this.frustum.setFromProjectionMatrix(this.projScreenMatrix)
+
+    const chosen: Array<{ node: NodePosition3D; priority: number; kind: 'selected' | 'neighbor' | 'near' }> = []
+    const chosenIds = new Set<string>()
+
+    const addNode = (id: string, priority: number, kind: 'selected' | 'neighbor' | 'near') => {
+      if (chosenIds.has(id)) return
+      const idx = this.nodeIndexMap.get(id)
+      if (idx === undefined) return
+      const node = this.nodeList[idx]
+      this.tmpVec.set(node.x, node.y, node.z)
+      if (kind !== 'selected' && !this.frustum.containsPoint(this.tmpVec)) return
+      chosenIds.add(id)
+      chosen.push({ node, priority, kind })
+    }
+
+    if (this.selectedWordId) {
+      addNode(this.selectedWordId, 10000, 'selected')
+    }
+    if (this.expandedSubgraph) {
+      for (const nid of this.expandedSubgraph.nodeIds) {
+        const d = this.expandedSubgraph.nodeDepths[nid] ?? 2
+        if (d <= 1) addNode(nid, 5000 - d * 100, 'neighbor')
+        if (chosen.length >= maxVisible) break
+      }
+    }
+
+    // Fill remaining slots with closest/highest-degree nodes inside camera frustum
+    if (chosen.length < maxVisible && this.nodeList.length > 0) {
+      const camPos = this.camera.position
+      const candidates: Array<{ node: NodePosition3D; score: number }> = []
+      const stride = this.nodeList.length > 2500 ? Math.ceil(this.nodeList.length / 1800) : 1
+      for (let i = 0; i < this.nodeList.length; i += stride) {
+        const n = this.nodeList[i]
+        if (chosenIds.has(n.id)) continue
+        this.tmpVec.set(n.x, n.y, n.z)
+        if (!this.frustum.containsPoint(this.tmpVec)) continue
+        const dist = camPos.distanceTo(this.tmpVec)
+        if (dist > 145) continue
+        const score = 200 - dist + Math.min(20, n.degree * 2)
+        candidates.push({ node: n, score })
+      }
+      candidates.sort((a, b) => b.score - a.score)
+      for (const c of candidates) {
+        if (chosen.length >= maxVisible) break
+        chosen.push({ node: c.node, priority: c.score, kind: 'near' })
+        chosenIds.add(c.node.id)
+      }
+    }
+
+    for (let i = 0; i < this.labelPool.length; i++) {
+      const slot = this.labelPool[i]
+      if (i < chosen.length) {
+        const item = chosen[i]
+        slot.obj.visible = true
+        slot.el.style.display = 'block'
+        slot.el.textContent = item.node.id
+        slot.el.className =
+          item.kind === 'selected'
+            ? 'wu-3d-label wu-3d-label-selected'
+            : item.kind === 'neighbor'
+              ? 'wu-3d-label wu-3d-label-neighbor'
+              : 'wu-3d-label'
+        slot.obj.position.set(item.node.x, item.node.y + item.node.size + 1.1, item.node.z)
+      } else {
+        slot.obj.visible = false
+        slot.el.style.display = 'none'
+      }
+    }
+  }
+
+  private handlePointerDown = (ev: PointerEvent) => {
+    this.pointerDownPos = { x: ev.clientX, y: ev.clientY }
+  }
+
+  private handlePointerMove = (ev: PointerEvent) => {
+    const now = performance.now()
+    if (now - this.lastRaycastTs < (this.lowPerformanceMode ? 90 : 40)) return
+    this.lastRaycastTs = now
+    if (!this.instancedMesh || this.instancedMesh.count === 0) return
+
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1
+    this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1
+
+    this.raycaster.setFromCamera(this.pointer, this.camera)
+    const hits = this.raycaster.intersectObject(this.instancedMesh, false)
+    if (hits.length > 0 && hits[0].instanceId !== undefined) {
+      const idx = hits[0].instanceId
+      if (idx !== this.hoveredIndex && idx < this.nodeList.length) {
+        this.hoveredIndex = idx
+        this.renderer.domElement.style.cursor = 'pointer'
+        this.callbacks.onHoverWord?.(this.nodeList[idx].id)
+      }
+    } else if (this.hoveredIndex !== -1) {
+      this.hoveredIndex = -1
+      this.renderer.domElement.style.cursor = 'grab'
+      this.callbacks.onHoverWord?.(null)
+    }
+  }
+
+  private handlePointerUp = (ev: PointerEvent) => {
+    const dx = ev.clientX - this.pointerDownPos.x
+    const dy = ev.clientY - this.pointerDownPos.y
+    if (dx * dx + dy * dy > 36) return // dragged orbit, not click
+    if (!this.instancedMesh || this.instancedMesh.count === 0) return
+
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1
+    this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1
+
+    this.raycaster.setFromCamera(this.pointer, this.camera)
+    const hits = this.raycaster.intersectObject(this.instancedMesh, false)
+    if (hits.length > 0 && hits[0].instanceId !== undefined) {
+      const node = this.nodeList[hits[0].instanceId]
+      if (node) {
+        this.callbacks.onSelectWord(node.id)
+      }
+    }
+  }
+
+  private handleResize() {
+    if (this.disposed) return
+    const width = Math.max(this.container.clientWidth, 320)
+    const height = Math.max(this.container.clientHeight, 240)
+    this.camera.aspect = width / height
+    this.camera.updateProjectionMatrix()
+    this.renderer.setSize(width, height)
+    this.labelRenderer.setSize(width, height)
+  }
+
+  private animate = () => {
+    if (this.disposed) return
+    this.rafId = requestAnimationFrame(this.animate)
+
+    const t = performance.now() * 0.001
+
+    // Smooth camera fly-to
+    if (this.flyTargetPos && this.flyLookAt) {
+      this.camera.position.lerp(this.flyTargetPos, 0.08)
+      this.controls.target.lerp(this.flyLookAt, 0.1)
+      if (this.camera.position.distanceTo(this.flyTargetPos) < 0.6) {
+        this.flyTargetPos = null
+        this.flyLookAt = null
+      }
+    }
+
+    this.controls.update()
+
+    // Gentle scene animations (paused or minimized in low-perf mode)
+    if (!this.lowPerformanceMode) {
+      if (this.starfield) this.starfield.rotation.y += 0.00025
+      if (this.selectionHalo.visible) {
+        this.selectionHalo.lookAt(this.camera.position)
+        this.selectionHalo.rotation.z = t * 1.4
+      }
+      if (this.currentSceneId === 'sound_lab') {
+        this.animatedRings.forEach((ring, i) => {
+          const s = 1 + Math.sin(t * 2.2 - i * 0.65) * 0.035
+          ring.scale.set(s, s, 1)
+        })
+      }
+      if (this.currentSceneId === 'polysemy_portal') {
+        this.animatedRings.forEach((portal, i) => {
+          portal.rotation.z = t * (0.4 + i * 0.08)
+        })
+      }
+    }
+
+    if (this.monsterGroup) {
+      this.monsterGroup.rotation.y = t * 0.65
+      this.monsterGroup.position.y = 6.5 + Math.sin(t * 2.4) * 0.75
+      if (this.monsterShakeFrames > 0) {
+        this.monsterShakeFrames--
+        this.monsterGroup.position.x = (Math.random() - 0.5) * 1.8
+      } else {
+        this.monsterGroup.position.x = 0
+      }
+    }
+
+    this.updateVisibleLabels(false)
+
+    this.renderer.render(this.scene, this.camera)
+    this.labelRenderer.render(this.scene, this.camera)
+
+    // FPS telemetry
+    this.frameCount++
+    const now = performance.now()
+    if (now - this.fpsWindowStart >= 750) {
+      const fps = Math.round((this.frameCount * 1000) / (now - this.fpsWindowStart))
+      this.callbacks.onFpsUpdate?.(fps)
+      this.frameCount = 0
+      this.fpsWindowStart = now
+    }
+  }
+
+  public dispose() {
+    this.disposed = true
+    cancelAnimationFrame(this.rafId)
+    this.resizeObserver.disconnect()
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown)
+    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp)
+    this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove)
+    this.controls.dispose()
+    this.disposeGroupChildren(this.decorGroup)
+    this.labelPool.forEach((s) => s.el.remove())
+    if (this.instancedMesh) {
+      this.instancedMesh.geometry.dispose()
+      ;(this.instancedMesh.material as THREE.Material).dispose()
+    }
+    this.renderer.dispose()
+    this.renderer.domElement.remove()
+    this.labelRenderer.domElement.remove()
+  }
+}
