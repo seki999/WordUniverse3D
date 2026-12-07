@@ -126,7 +126,7 @@ const currentQuestion = ref<{
 const spellingAnswerInput = ref('')
 
 function pickBattlePool(): string[] {
-  const plan = learningStore.dailyPlan
+  const plan = vocabStore.dailyPlan
   const pool = [...new Set([...plan.weakWordIds, ...plan.dueWordIds, ...plan.newWordIds])]
   if (pool.length >= 4) return pool
   return vocabStore.words.slice(0, 60).map((w) => w.id)

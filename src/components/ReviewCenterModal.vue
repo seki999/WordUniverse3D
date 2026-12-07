@@ -47,7 +47,7 @@ const currentReviewEdges = computed(() => {
 })
 
 function startSession(source: 'daily' | 'weak' | 'new') {
-  const plan = learningStore.dailyPlan
+  const plan = vocabStore.dailyPlan
   const ids =
     source === 'weak'
       ? plan.weakWordIds
@@ -127,10 +127,10 @@ function jumpWord(wordId: string) {
           <Sparkles :size="13" /> 7维强化复习
         </button>
         <button class="tab-btn" :class="{ active: activeTab === 'weak' }" @click="activeTab = 'weak'">
-          <Target :size="13" /> 薄弱词汇图谱 ({{ learningStore.dailyPlan.weakWordIds.length }})
+          <Target :size="13" /> 薄弱词汇图谱 ({{ vocabStore.dailyPlan.weakWordIds.length }})
         </button>
         <button class="tab-btn" :class="{ active: activeTab === 'confusable' }" @click="activeTab = 'confusable'">
-          <AlertCircle :size="13" /> 易混词列表 ({{ learningStore.dailyPlan.confusablePairs.length }})
+          <AlertCircle :size="13" /> 易混词列表 ({{ vocabStore.dailyPlan.confusablePairs.length }})
         </button>
       </div>
 
@@ -139,11 +139,11 @@ function jumpWord(wordId: string) {
         <div v-if="activeTab === 'plan'" class="plan-layout">
           <div class="stat-cards">
             <div class="stat-box">
-              <div class="stat-num">{{ learningStore.dailyPlan.dueWordIds.length }}</div>
+              <div class="stat-num">{{ vocabStore.dailyPlan.dueWordIds.length }}</div>
               <div class="stat-lbl">今日到期复习</div>
             </div>
             <div class="stat-box">
-              <div class="stat-num">{{ learningStore.dailyPlan.newWordIds.length }}</div>
+              <div class="stat-num">{{ vocabStore.dailyPlan.newWordIds.length }}</div>
               <div class="stat-lbl">推荐新词任务</div>
             </div>
             <div class="stat-box">
@@ -255,9 +255,9 @@ function jumpWord(wordId: string) {
             <button class="btn btn-primary" @click="startSession('weak')">针对薄弱词发起复习</button>
             <button class="btn" @click="openWeakGraphIn3D">在 3D 图谱中聚焦薄弱词</button>
           </div>
-          <div v-if="learningStore.dailyPlan.weakWordIds.length" class="weak-grid">
+          <div v-if="vocabStore.dailyPlan.weakWordIds.length" class="weak-grid">
             <button
-              v-for="wid in learningStore.dailyPlan.weakWordIds"
+              v-for="wid in vocabStore.dailyPlan.weakWordIds"
               :key="wid"
               class="weak-card"
               @click="jumpWord(wid)"
@@ -272,7 +272,7 @@ function jumpWord(wordId: string) {
         <!-- TAB 4: CONFUSABLE PAIRS -->
         <div v-else-if="activeTab === 'confusable'" class="list-view">
           <div class="conf-table">
-            <div v-for="pair in learningStore.dailyPlan.confusablePairs" :key="`${pair.source}_${pair.target}`" class="conf-row">
+            <div v-for="pair in vocabStore.dailyPlan.confusablePairs" :key="`${pair.source}_${pair.target}`" class="conf-row">
               <button class="chip active" @click="jumpWord(pair.source)">{{ pair.source }}</button>
               <span class="vs">↔</span>
               <button class="chip active" @click="jumpWord(pair.target)">{{ pair.target }}</button>

@@ -10,8 +10,13 @@ import type {
   WordNode
 } from '@/types/vocabulary'
 import type { ExpandedSubgraph, GraphFilterState, NodePosition3D, SceneId } from '@/types/scene'
+import type { CategorySummary, StudyCategoryId, StudyGroup } from '@/types/studyGroup'
 import type { SoundCluster } from '@/workers/graphLogic'
 import { createDefaultVisibleRelations } from '@/constants/relations'
+import { STUDY_CATEGORIES } from '@/constants/categories'
+import { buildStudyGroupIndex } from '@/services/studyGroups'
+import { buildDailyStudyPlan } from '@/services/srsEngine'
+import type { DailyStudyPlan } from '@/types/learning'
 import {
   clearVocabularyDb,
   deleteVocabEdge,
@@ -67,7 +72,141 @@ export const useVocabStore = defineStore('vocab', () => {
     return [...s].sort()
   })
 
-  // Active scene & selection state
+  // V2 3-Level Learning Navigation + Advanced Free Explorer
+  const viewLevel = ref<'home' | 'category' | 'group' | 'explorer'>('home')
+  const activeCategoryId = ref<StudyCategoryId>('daily_study')
+  const activeGroupId = ref<string | null>(null)
+
+  const dailyPlan = computed<DailyStudyPlan>(() => {
+    const learningStore = useLearningStore()
+    return buildDailyStudyPlan(
+      words.value,
+      edges.value,
+      learningStore.records,
+      learningStore.preferences.srsConfig
+    )
+  })
+
+  const studyGroupsByCategory = computed<Record<StudyCategoryId, StudyGroup[]>>(() => {
+    const learningStore = useLearningStore()
+    return buildStudyGroupIndex({
+      words: words.value,
+      edges: edges.value,
+      rootFamilies: rootFamilies.value,
+      recordsMap: learningStore.records,
+      dailyPlan: dailyPlan.value
+    })
+  })
+
+  const categorySummaries = computed<CategorySummary[]>(() => {
+    const learningStore = useLearningStore()
+    return STUDY_CATEGORIES.map((meta) => {
+      if (meta.isExplorer) {
+        const studied = Object.values(learningStore.records).filter((r) => r.level !== 'unlearned').length
+        return {
+          meta,
+          groupCount: 12,
+          wordCount: words.value.length,
+          studiedWordCount: studied,
+          completedGroupCount: 0,
+          progressPercent: words.value.length ? Math.round((studied / words.value.length) * 100) : 0,
+          isPendingData: false
+        }
+      }
+      const groups = studyGroupsByCategory.value[meta.id] || []
+      const uniqueWords = new Set<string>()
+      let completedGroups = 0
+      for (const g of groups) {
+        for (const wid of g.wordIds) uniqueWords.add(wid)
+        if (learningStore.groupProgress[g.groupId]?.completed) completedGroups++
+      }
+      let studiedCount = 0
+      for (const wid of uniqueWords) {
+        const rec = learningStore.records[wid]
+        if (rec && rec.level !== 'unlearned') studiedCount++
+      }
+      const totalWords = uniqueWords.size
+      const progressPercent =
+        groups.length > 0
+          ? Math.round(
+              Math.max(
+                totalWords ? (studiedCount / totalWords) * 100 : 0,
+                (completedGroups / groups.length) * 100
+              )
+            )
+          : 0
+
+      return {
+        meta,
+        groupCount: groups.length,
+        wordCount: totalWords,
+        studiedWordCount: studiedCount,
+        completedGroupCount: completedGroups,
+        progressPercent,
+        isPendingData: groups.length === 0
+      }
+    })
+  })
+
+  const activeCategoryGroups = computed<StudyGroup[]>(() => {
+    return studyGroupsByCategory.value[activeCategoryId.value] || []
+  })
+
+  const activeGroupIndex = computed(() => {
+    if (!activeGroupId.value) return -1
+    return activeCategoryGroups.value.findIndex((g) => g.groupId === activeGroupId.value)
+  })
+
+  const activeGroup = computed<StudyGroup | null>(() => {
+    if (activeGroupIndex.value < 0) return null
+    return activeCategoryGroups.value[activeGroupIndex.value] || null
+  })
+
+  const prevGroup = computed<StudyGroup | null>(() => {
+    if (activeGroupIndex.value <= 0) return null
+    return activeCategoryGroups.value[activeGroupIndex.value - 1] || null
+  })
+
+  const nextGroup = computed<StudyGroup | null>(() => {
+    if (activeGroupIndex.value < 0 || activeGroupIndex.value >= activeCategoryGroups.value.length - 1) return null
+    return activeCategoryGroups.value[activeGroupIndex.value + 1] || null
+  })
+
+  function goHome() {
+    viewLevel.value = 'home'
+    activeGroupId.value = null
+  }
+
+  function openCategory(categoryId: StudyCategoryId) {
+    if (categoryId === 'free_explorer') {
+      openFreeExplorer()
+      return
+    }
+    activeCategoryId.value = categoryId
+    activeGroupId.value = null
+    viewLevel.value = 'category'
+  }
+
+  function openGroup(categoryId: StudyCategoryId, groupId: string) {
+    activeCategoryId.value = categoryId
+    activeGroupId.value = groupId
+    viewLevel.value = 'group'
+    const grp = (studyGroupsByCategory.value[categoryId] || []).find((g) => g.groupId === groupId)
+    if (grp?.wordIds[0]) {
+      selectedWordId.value = grp.wordIds[0]
+    }
+  }
+
+  async function openFreeExplorer(sceneId?: SceneId) {
+    viewLevel.value = 'explorer'
+    if (sceneId) {
+      await switchScene(sceneId)
+    } else if (sceneNodes.value.length === 0) {
+      await refreshSceneLayout()
+    }
+  }
+
+  // Active scene & selection state (Free Explorer)
   const activeScene = ref<SceneId>('word_universe')
   const selectedWordId = ref<string | null>(null)
   const hoveredWordId = ref<string | null>(null)
@@ -376,6 +515,21 @@ export const useVocabStore = defineStore('vocab', () => {
     allTopics,
     allPosList,
     activeScene,
+    viewLevel,
+    activeCategoryId,
+    activeGroupId,
+    dailyPlan,
+    studyGroupsByCategory,
+    categorySummaries,
+    activeCategoryGroups,
+    activeGroup,
+    activeGroupIndex,
+    prevGroup,
+    nextGroup,
+    goHome,
+    openCategory,
+    openGroup,
+    openFreeExplorer,
     selectedWordId,
     hoveredWordId,
     selectedWord,

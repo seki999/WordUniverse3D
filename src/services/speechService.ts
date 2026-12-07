@@ -16,6 +16,18 @@ export interface SpeechSpeakOptions {
   onError?: (err: string) => void
 }
 
+export interface BilingualQueueItem {
+  wordId: string
+  enText: string
+  zhText?: string
+}
+
+export interface BilingualPlayerCallbacks {
+  onItemChange?: (item: BilingualQueueItem, index: number, phase: 'en' | 'zh') => void
+  onStateChange?: (state: 'idle' | 'playing' | 'paused') => void
+  onComplete?: () => void
+}
+
 export interface RecognitionResultPayload {
   transcript: string
   confidence: number
@@ -42,6 +54,21 @@ class SpeechService {
   private continuousQueue: string[] = []
   private continuousActive = false
   private continuousIndex = 0
+
+  // Bilingual structured group player state
+  private biQueue: BilingualQueueItem[] = []
+  private biIndex = 0
+  private biState: 'idle' | 'playing' | 'paused' = 'idle'
+  private biLoop = false
+  private biRate = 1.0
+  private biRepeat = 1
+  private biAccent: 'en-US' | 'en-GB' | 'all' = 'en-US'
+  private biVoiceName = ''
+  private biIncludeZh = true
+  private biCallbacks: BilingualPlayerCallbacks = {}
+  private biTimer: ReturnType<typeof setTimeout> | null = null
+  private biRunToken = 0
+
   private activeRecognition: InstanceType<SpeechRecognitionCtor> | null = null
 
   isTtsSupported(): boolean {
@@ -92,9 +119,16 @@ class SpeechService {
     return voices.find((v) => v.lang.toLowerCase().startsWith('en')) || null
   }
 
+  private resolveChineseVoice(): SpeechSynthesisVoice | null {
+    if (!this.isTtsSupported()) return null
+    const voices = window.speechSynthesis.getVoices() || []
+    return voices.find((v) => v.lang.toLowerCase().startsWith('zh')) || null
+  }
+
   stop(): void {
     this.continuousActive = false
     this.continuousQueue = []
+    this.stopBilingualQueue()
     if (this.isTtsSupported()) {
       window.speechSynthesis.cancel()
     }
@@ -172,6 +206,177 @@ class SpeechService {
     }
 
     next()
+  }
+
+  /* ===== V2 BILINGUAL ALTERNATING GROUP CONTINUOUS PLAYER ===== */
+
+  startBilingualQueue(
+    items: BilingualQueueItem[],
+    options: {
+      startIndex?: number
+      rate?: number
+      repeatCount?: number
+      loop?: boolean
+      includeZh?: boolean
+      accent?: 'en-US' | 'en-GB' | 'all'
+      voiceName?: string
+      callbacks?: BilingualPlayerCallbacks
+    } = {}
+  ): void {
+    this.stopBilingualQueue()
+    if (!items.length || !this.isTtsSupported()) return
+
+    this.biQueue = [...items]
+    this.biIndex = Math.max(0, Math.min(items.length - 1, options.startIndex ?? 0))
+    this.biRate = Math.max(0.5, Math.min(1.8, options.rate ?? 1.0))
+    this.biRepeat = Math.max(1, Math.min(5, options.repeatCount ?? 1))
+    this.biLoop = Boolean(options.loop)
+    this.biIncludeZh = options.includeZh !== false
+    this.biAccent = options.accent ?? 'en-US'
+    this.biVoiceName = options.voiceName ?? ''
+    this.biCallbacks = options.callbacks ?? {}
+    this.biState = 'playing'
+    this.biCallbacks.onStateChange?.('playing')
+
+    this.playCurrentBiItem(++this.biRunToken)
+  }
+
+  updateBilingualSettings(patch: {
+    rate?: number
+    repeatCount?: number
+    loop?: boolean
+    includeZh?: boolean
+    accent?: 'en-US' | 'en-GB' | 'all'
+    voiceName?: string
+  }): void {
+    if (patch.rate !== undefined) this.biRate = Math.max(0.5, Math.min(1.8, patch.rate))
+    if (patch.repeatCount !== undefined) this.biRepeat = Math.max(1, Math.min(5, patch.repeatCount))
+    if (patch.loop !== undefined) this.biLoop = patch.loop
+    if (patch.includeZh !== undefined) this.biIncludeZh = patch.includeZh
+    if (patch.accent !== undefined) this.biAccent = patch.accent
+    if (patch.voiceName !== undefined) this.biVoiceName = patch.voiceName
+  }
+
+  pauseBilingualQueue(): void {
+    if (this.biState !== 'playing') return
+    this.biState = 'paused'
+    this.biRunToken++
+    if (this.biTimer) clearTimeout(this.biTimer)
+    if (this.isTtsSupported()) window.speechSynthesis.cancel()
+    this.biCallbacks.onStateChange?.('paused')
+  }
+
+  resumeBilingualQueue(): void {
+    if (this.biState !== 'paused' || !this.biQueue.length) return
+    this.biState = 'playing'
+    this.biCallbacks.onStateChange?.('playing')
+    this.playCurrentBiItem(++this.biRunToken)
+  }
+
+  prevBilingualItem(): void {
+    if (!this.biQueue.length) return
+    this.biIndex = this.biIndex > 0 ? this.biIndex - 1 : this.biQueue.length - 1
+    if (this.biState === 'playing' || this.biState === 'paused') {
+      this.biState = 'playing'
+      this.biCallbacks.onStateChange?.('playing')
+      this.playCurrentBiItem(++this.biRunToken)
+    }
+  }
+
+  nextBilingualItem(): void {
+    if (!this.biQueue.length) return
+    this.biIndex = (this.biIndex + 1) % this.biQueue.length
+    if (this.biState === 'playing' || this.biState === 'paused') {
+      this.biState = 'playing'
+      this.biCallbacks.onStateChange?.('playing')
+      this.playCurrentBiItem(++this.biRunToken)
+    }
+  }
+
+  stopBilingualQueue(): void {
+    this.biRunToken++
+    if (this.biTimer) {
+      clearTimeout(this.biTimer)
+      this.biTimer = null
+    }
+    this.biState = 'idle'
+    this.biQueue = []
+    this.biIndex = 0
+    if (this.isTtsSupported()) window.speechSynthesis.cancel()
+    this.biCallbacks.onStateChange?.('idle')
+  }
+
+  private playCurrentBiItem(token: number): void {
+    if (token !== this.biRunToken || this.biState !== 'playing') return
+    const item = this.biQueue[this.biIndex]
+    if (!item) {
+      this.stopBilingualQueue()
+      return
+    }
+
+    let rep = 0
+    const speakEnRepeat = () => {
+      if (token !== this.biRunToken || this.biState !== 'playing') return
+      if (rep >= this.biRepeat) {
+        speakZhThenAdvance()
+        return
+      }
+      rep++
+      this.biCallbacks.onItemChange?.(item, this.biIndex, 'en')
+      window.speechSynthesis.cancel()
+      const enUtter = new SpeechSynthesisUtterance(item.enText)
+      const enVoice = this.resolveVoice(this.biVoiceName, this.biAccent)
+      if (enVoice) {
+        enUtter.voice = enVoice
+        enUtter.lang = enVoice.lang
+      } else {
+        enUtter.lang = this.biAccent === 'all' ? 'en-US' : this.biAccent
+      }
+      enUtter.rate = this.biRate
+      enUtter.onend = () => {
+        if (token !== this.biRunToken || this.biState !== 'playing') return
+        this.biTimer = setTimeout(speakEnRepeat, 260)
+      }
+      enUtter.onerror = () => {
+        if (token !== this.biRunToken || this.biState !== 'playing') return
+        this.biTimer = setTimeout(speakZhThenAdvance, 200)
+      }
+      window.speechSynthesis.speak(enUtter)
+    }
+
+    const speakZhThenAdvance = () => {
+      if (token !== this.biRunToken || this.biState !== 'playing') return
+      if (this.biIncludeZh && item.zhText && item.zhText.trim()) {
+        this.biCallbacks.onItemChange?.(item, this.biIndex, 'zh')
+        const zhUtter = new SpeechSynthesisUtterance(item.zhText)
+        const zhVoice = this.resolveChineseVoice()
+        if (zhVoice) zhUtter.voice = zhVoice
+        zhUtter.lang = 'zh-CN'
+        zhUtter.rate = Math.min(1.4, this.biRate)
+        zhUtter.onend = () => advanceQueue()
+        zhUtter.onerror = () => advanceQueue()
+        window.speechSynthesis.speak(zhUtter)
+      } else {
+        advanceQueue()
+      }
+    }
+
+    const advanceQueue = () => {
+      if (token !== this.biRunToken || this.biState !== 'playing') return
+      if (this.biIndex + 1 < this.biQueue.length) {
+        this.biIndex++
+        this.biTimer = setTimeout(() => this.playCurrentBiItem(token), 480)
+      } else if (this.biLoop) {
+        this.biIndex = 0
+        this.biTimer = setTimeout(() => this.playCurrentBiItem(token), 600)
+      } else {
+        this.biState = 'idle'
+        this.biCallbacks.onStateChange?.('idle')
+        this.biCallbacks.onComplete?.()
+      }
+    }
+
+    speakEnRepeat()
   }
 
   /**

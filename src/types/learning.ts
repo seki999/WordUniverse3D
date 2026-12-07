@@ -101,6 +101,8 @@ export interface UserPreferences {
   speechRepeatCount: number
   subtitleMode: 'bilingual' | 'en' | 'zh' | 'none'
   expandDepth: 1 | 2 | 3
+  learningViewMode: '3d' | 'text'
+  autoAdvanceAfterSpeech: 'quiz' | 'next_group' | 'off'
 }
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
@@ -111,5 +113,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   speechRate: 1.0,
   speechRepeatCount: 1,
   subtitleMode: 'bilingual',
-  expandDepth: 2
+  expandDepth: 2,
+  learningViewMode: '3d',
+  autoAdvanceAfterSpeech: 'quiz'
 }

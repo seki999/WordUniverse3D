@@ -241,6 +241,41 @@ body,
   background: rgba(220, 252, 231, 0.96);
   font-size: 13px;
 }
+.wu-3d-spelling-card {
+  padding: 6px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 2px solid #9333ea;
+  box-shadow: 0 4px 16px rgba(147, 51, 234, 0.16);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  display: inline-flex;
+  gap: 2px;
+  white-space: nowrap;
+}
+.wu-sc-same {
+  color: #0f172a;
+}
+.wu-sc-changed {
+  color: #a16207;
+  background: #fef08a;
+  border-radius: 4px;
+  padding: 0 3px;
+}
+.wu-sc-added {
+  color: #15803d;
+  background: #bbf7d0;
+  border-radius: 4px;
+  padding: 0 3px;
+}
+.wu-sc-removed {
+  color: #b91c1c;
+  background: #fecaca;
+  border-radius: 4px;
+  padding: 0 3px;
+}
 
 /* Modal backdrop */
 .modal-backdrop {

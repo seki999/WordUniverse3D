@@ -4,18 +4,21 @@ import {
   type UserPreferences,
   type WordLearningRecord
 } from '@/types/learning'
+import type { GroupProgressRecord } from '@/types/studyGroup'
 
 const DB_NAME = 'WordUniverseUserDB'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const STORE_RECORDS = 'learning_records'
 const STORE_LOGS = 'review_logs'
 const STORE_PREFS = 'preferences'
+const STORE_GROUP_PROGRESS = 'group_progress'
 
 function openUserDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION)
     req.onupgradeneeded = () => {
       const db = req.result
+      // Non-destructive upgrade: preserves all existing V1 stores and user records
       if (!db.objectStoreNames.contains(STORE_RECORDS)) {
         db.createObjectStore(STORE_RECORDS, { keyPath: 'wordId' })
       }
@@ -24,6 +27,9 @@ function openUserDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_PREFS)) {
         db.createObjectStore(STORE_PREFS, { keyPath: 'key' })
+      }
+      if (!db.objectStoreNames.contains(STORE_GROUP_PROGRESS)) {
+        db.createObjectStore(STORE_GROUP_PROGRESS, { keyPath: 'groupId' })
       }
     }
     req.onsuccess = () => resolve(req.result)
@@ -115,19 +121,42 @@ export async function saveUserPreferences(prefs: UserPreferences): Promise<void>
   db.close()
 }
 
+export async function loadAllGroupProgress(): Promise<Record<string, GroupProgressRecord>> {
+  const db = await openUserDb()
+  const tx = db.transaction(STORE_GROUP_PROGRESS, 'readonly')
+  const req = tx.objectStore(STORE_GROUP_PROGRESS).getAll()
+  await txComplete(tx)
+  db.close()
+  const map: Record<string, GroupProgressRecord> = {}
+  for (const item of (req.result as GroupProgressRecord[]) || []) {
+    map[item.groupId] = item
+  }
+  return map
+}
+
+export async function saveGroupProgress(progress: GroupProgressRecord): Promise<void> {
+  const db = await openUserDb()
+  const tx = db.transaction(STORE_GROUP_PROGRESS, 'readwrite')
+  tx.objectStore(STORE_GROUP_PROGRESS).put(progress)
+  await txComplete(tx)
+  db.close()
+}
+
 export async function exportUserLearningBackup(): Promise<string> {
-  const [records, logs, preferences] = await Promise.all([
+  const [records, logs, preferences, groupProgress] = await Promise.all([
     loadAllLearningRecords(),
     loadRecentReviewLogs(5000),
-    loadUserPreferences()
+    loadUserPreferences(),
+    loadAllGroupProgress()
   ])
   return JSON.stringify(
     {
       format: 'WordUniverse3D_UserLearningBackup',
-      version: '1.0',
+      version: '2.0',
       exportedAt: new Date().toISOString(),
       preferences,
       records: Object.values(records),
+      groupProgress: Object.values(groupProgress),
       logs
     },
     null,
@@ -139,6 +168,7 @@ export async function importUserLearningBackup(jsonStr: string): Promise<number>
   const parsed = JSON.parse(jsonStr) as {
     preferences?: UserPreferences
     records?: WordLearningRecord[]
+    groupProgress?: GroupProgressRecord[]
     logs?: ReviewSessionLog[]
   }
   const records = Array.isArray(parsed.records) ? parsed.records : []
@@ -147,6 +177,14 @@ export async function importUserLearningBackup(jsonStr: string): Promise<number>
   }
   if (parsed.preferences) {
     await saveUserPreferences(parsed.preferences)
+  }
+  if (Array.isArray(parsed.groupProgress) && parsed.groupProgress.length > 0) {
+    const db = await openUserDb()
+    const tx = db.transaction(STORE_GROUP_PROGRESS, 'readwrite')
+    const store = tx.objectStore(STORE_GROUP_PROGRESS)
+    for (const gp of parsed.groupProgress) store.put(gp)
+    await txComplete(tx)
+    db.close()
   }
   if (Array.isArray(parsed.logs)) {
     const db = await openUserDb()

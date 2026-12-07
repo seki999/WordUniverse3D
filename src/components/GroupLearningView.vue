@@ -1,0 +1,720 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  Play,
+  Pause,
+  Square,
+  SkipBack,
+  SkipForward,
+  Repeat,
+  RotateCcw,
+  Box,
+  FileText,
+  ClipboardCheck,
+  ChevronLeft,
+  ChevronRight,
+  History,
+  Lightbulb
+} from 'lucide-vue-next'
+import { useVocabStore } from '@/stores/vocabStore'
+import { useLearningStore } from '@/stores/learningStore'
+import { VERIFICATION_META } from '@/constants/relations'
+import { ROOT_ETYMOLOGY_EXHIBITS } from '@/constants/morphology'
+import { UniverseEngine } from '@/three/UniverseEngine'
+import { speechService, type BilingualQueueItem } from '@/services/speechService'
+import LearningNavigation from './LearningNavigation.vue'
+import ComparisonCard from './ComparisonCard.vue'
+import GroupQuiz from './GroupQuiz.vue'
+
+const emit = defineEmits<{
+  (e: 'open-proofread', wordId: string): void
+}>()
+
+const vocabStore = useVocabStore()
+const learningStore = useLearningStore()
+
+const canvasHost = ref<HTMLElement | null>(null)
+let engine: UniverseEngine | null = null
+
+const group = computed(() => vocabStore.activeGroup)
+const groupWords = computed(() =>
+  (group.value?.wordIds || [])
+    .map((id) => vocabStore.wordMap.get(id))
+    .filter((w): w is NonNullable<typeof w> => Boolean(w))
+)
+
+const selectedWordId = ref<string | null>(null)
+const showQuiz = ref(false)
+
+// Bilingual continuous player state
+const playerState = ref<'idle' | 'playing' | 'paused'>('idle')
+const speakingWordId = ref<string | null>(null)
+const speakingPhase = ref<'en' | 'zh'>('en')
+const loopEnabled = ref(false)
+const includeChinese = ref(true)
+
+const viewMode = computed({
+  get: () => learningStore.preferences.learningViewMode,
+  set: (v: '3d' | 'text') => learningStore.updatePreferences({ learningViewMode: v })
+})
+
+const autoAdvance = computed({
+  get: () => learningStore.preferences.autoAdvanceAfterSpeech,
+  set: (v: 'quiz' | 'next_group' | 'off') => learningStore.updatePreferences({ autoAdvanceAfterSpeech: v })
+})
+
+const etymologyExhibit = computed(() => {
+  const rootId = group.value?.focusMeta?.rootId
+  return rootId ? ROOT_ETYMOLOGY_EXHIBITS[rootId] || null : null
+})
+
+function mountOrUpdate3D() {
+  if (viewMode.value !== '3d' || showQuiz.value || !group.value) {
+    if (engine) {
+      engine.dispose()
+      engine = null
+    }
+    return
+  }
+  nextTick(() => {
+    if (!canvasHost.value || !group.value) return
+    if (!engine) {
+      engine = new UniverseEngine(
+        canvasHost.value,
+        {
+          onSelectWord: (wid) => {
+            selectedWordId.value = wid
+            engine?.selectFocusedWord(wid)
+          }
+        },
+        learningStore.preferences.lowPerformanceMode
+      )
+    }
+    engine.loadFocusedGroup(group.value, vocabStore.wordMap, selectedWordId.value)
+  })
+}
+
+watch(
+  () => group.value?.groupId,
+  () => {
+    speechService.stopBilingualQueue()
+    playerState.value = 'idle'
+    speakingWordId.value = null
+    showQuiz.value = false
+    selectedWordId.value = group.value?.wordIds[0] || null
+    mountOrUpdate3D()
+  },
+  { immediate: true }
+)
+
+watch([viewMode, showQuiz], () => {
+  mountOrUpdate3D()
+})
+
+onMounted(() => {
+  mountOrUpdate3D()
+})
+
+onBeforeUnmount(() => {
+  speechService.stopBilingualQueue()
+  engine?.dispose()
+  engine = null
+})
+
+function handleSelectCard(wordId: string) {
+  selectedWordId.value = wordId
+  engine?.selectFocusedWord(wordId)
+}
+
+function resetCamera() {
+  engine?.resetFocusedCamera()
+}
+
+/* ===== BILINGUAL CONTINUOUS READING CONTROLS ===== */
+function buildQueueItems(): BilingualQueueItem[] {
+  return groupWords.value.map((w) => ({
+    wordId: w.id,
+    enText: w.word,
+    zhText: w.senses[0]?.meaningZh || ''
+  }))
+}
+
+function startOrResumeReading() {
+  if (playerState.value === 'paused') {
+    speechService.resumeBilingualQueue()
+    return
+  }
+  const items = buildQueueItems()
+  if (!items.length) return
+  const startIdx = Math.max(0, items.findIndex((i) => i.wordId === selectedWordId.value))
+  speechService.startBilingualQueue(items, {
+    startIndex: startIdx >= 0 ? startIdx : 0,
+    rate: learningStore.preferences.speechRate,
+    repeatCount: learningStore.preferences.speechRepeatCount,
+    loop: loopEnabled.value,
+    includeZh: includeChinese.value,
+    accent: learningStore.preferences.speechAccent,
+    voiceName: learningStore.preferences.speechVoiceName,
+    callbacks: {
+      onItemChange: (item, _idx, phase) => {
+        speakingWordId.value = item.wordId
+        speakingPhase.value = phase
+        selectedWordId.value = item.wordId
+        engine?.selectFocusedWord(item.wordId)
+        if (group.value) {
+          learningStore.markGroupWordStudied(
+            group.value.groupId,
+            group.value.category,
+            item.wordId,
+            group.value.wordIds.length
+          )
+        }
+      },
+      onStateChange: (st) => {
+        playerState.value = st
+        if (st === 'idle') speakingWordId.value = null
+      },
+      onComplete: () => {
+        speakingWordId.value = null
+        if (autoAdvance.value === 'quiz') {
+          showQuiz.value = true
+        } else if (autoAdvance.value === 'next_group' && vocabStore.nextGroup) {
+          goNextGroup()
+        }
+      }
+    }
+  })
+}
+
+function pauseReading() {
+  speechService.pauseBilingualQueue()
+}
+
+function stopReading() {
+  speechService.stopBilingualQueue()
+  speakingWordId.value = null
+}
+
+function prevWordReading() {
+  if (playerState.value === 'idle') {
+    const idx = groupWords.value.findIndex((w) => w.id === selectedWordId.value)
+    const nextIdx = idx > 0 ? idx - 1 : groupWords.value.length - 1
+    if (groupWords.value[nextIdx]) handleSelectCard(groupWords.value[nextIdx].id)
+  } else {
+    speechService.prevBilingualItem()
+  }
+}
+
+function nextWordReading() {
+  if (playerState.value === 'idle') {
+    const idx = groupWords.value.findIndex((w) => w.id === selectedWordId.value)
+    const nextIdx = (idx + 1) % Math.max(groupWords.value.length, 1)
+    if (groupWords.value[nextIdx]) handleSelectCard(groupWords.value[nextIdx].id)
+  } else {
+    speechService.nextBilingualItem()
+  }
+}
+
+function updateSpeechRate(val: number) {
+  learningStore.updatePreferences({ speechRate: val })
+  speechService.updateBilingualSettings({ rate: val })
+}
+
+function updateRepeatCount(val: number) {
+  learningStore.updatePreferences({ speechRepeatCount: val })
+  speechService.updateBilingualSettings({ repeatCount: val })
+}
+
+function toggleLoop() {
+  loopEnabled.value = !loopEnabled.value
+  speechService.updateBilingualSettings({ loop: loopEnabled.value })
+}
+
+async function handleMarkStudied(wordId: string) {
+  if (!group.value) return
+  await learningStore.markGroupWordStudied(
+    group.value.groupId,
+    group.value.category,
+    wordId,
+    group.value.wordIds.length
+  )
+  await learningStore.recordReview({
+    wordId,
+    dimension: 'meaning',
+    grade: 'good',
+    sceneId: `group_${group.value.category}`
+  })
+}
+
+function goPrevGroup() {
+  if (vocabStore.prevGroup) {
+    vocabStore.openGroup(vocabStore.activeCategoryId, vocabStore.prevGroup.groupId)
+  }
+}
+
+function goNextGroup() {
+  if (vocabStore.nextGroup) {
+    vocabStore.openGroup(vocabStore.activeCategoryId, vocabStore.nextGroup.groupId)
+  }
+}
+</script>
+
+<template>
+  <div v-if="group" class="group-page">
+    <LearningNavigation />
+
+    <div class="group-scroll">
+      <div class="group-container">
+        <!-- Rationale Banner: Why these words belong together -->
+        <section class="group-banner">
+          <div class="gb-left">
+            <div class="gb-title-row">
+              <h1>{{ group.titleZh }}</h1>
+              <span class="v-badge" :class="VERIFICATION_META[group.verificationStatus]?.badgeClass">
+                {{ VERIFICATION_META[group.verificationStatus]?.labelZh }}
+              </span>
+              <span class="count-pill">{{ group.wordIds.length }} 词专注学习</span>
+            </div>
+            <p class="gb-desc">{{ group.description }}</p>
+          </div>
+
+          <div class="gb-controls">
+            <div class="mode-switch">
+              <button
+                class="btn btn-sm"
+                :class="{ 'btn-primary': viewMode === '3d' && !showQuiz }"
+                @click="viewMode = '3d'; showQuiz = false"
+              >
+                <Box :size="13" /> 3D 模式
+              </button>
+              <button
+                class="btn btn-sm"
+                :class="{ 'btn-primary': viewMode === 'text' && !showQuiz }"
+                @click="viewMode = 'text'; showQuiz = false"
+              >
+                <FileText :size="13" /> 纯文字模式
+              </button>
+            </div>
+            <button
+              class="btn btn-sm"
+              :class="showQuiz ? 'btn-primary' : 'btn-success'"
+              @click="showQuiz = !showQuiz"
+            >
+              <ClipboardCheck :size="13" /> {{ showQuiz ? '返回单词学习' : '本组测验' }}
+            </button>
+          </div>
+        </section>
+
+        <!-- Bilingual Continuous Reader Bar -->
+        <section class="player-bar">
+          <div class="player-main">
+            <button
+              v-if="playerState !== 'playing'"
+              class="btn btn-sm btn-primary"
+              @click="startOrResumeReading"
+            >
+              <Play :size="13" /> {{ playerState === 'paused' ? '继续朗读' : '整组连续朗读' }}
+            </button>
+            <button v-else class="btn btn-sm" @click="pauseReading">
+              <Pause :size="13" /> 暂停
+            </button>
+            <button class="btn btn-sm" :disabled="playerState === 'idle'" @click="stopReading">
+              <Square :size="12" /> 停止
+            </button>
+            <button class="btn btn-sm" title="上一词" @click="prevWordReading">
+              <SkipBack :size="13" />
+            </button>
+            <button class="btn btn-sm" title="下一词" @click="nextWordReading">
+              <SkipForward :size="13" />
+            </button>
+            <button
+              class="btn btn-sm"
+              :class="{ 'btn-primary': loopEnabled }"
+              title="循环朗读本组"
+              @click="toggleLoop"
+            >
+              <Repeat :size="12" /> 循环
+            </button>
+            <span v-if="speakingWordId" class="now-tag">
+              朗读中：<strong>{{ speakingWordId }}</strong> ({{ speakingPhase === 'en' ? '英文' : '中文' }})
+            </span>
+          </div>
+
+          <div class="player-opts">
+            <label class="opt-inline">
+              <span>语速 {{ learningStore.preferences.speechRate.toFixed(1) }}x</span>
+              <input
+                type="range"
+                min="0.5"
+                max="1.8"
+                step="0.1"
+                :value="learningStore.preferences.speechRate"
+                @input="updateSpeechRate(Number(($event.target as HTMLInputElement).value))"
+              />
+            </label>
+            <label class="opt-inline">
+              <span>重复</span>
+              <select
+                class="select mini-select"
+                :value="learningStore.preferences.speechRepeatCount"
+                @change="updateRepeatCount(Number(($event.target as HTMLSelectElement).value))"
+              >
+                <option v-for="n in 5" :key="n" :value="n">{{ n }}次</option>
+              </select>
+            </label>
+            <label class="opt-inline">
+              <input v-model="includeChinese" type="checkbox" @change="speechService.updateBilingualSettings({ includeZh: includeChinese })" />
+              <span>中英交替</span>
+            </label>
+            <label class="opt-inline">
+              <span>朗读结束</span>
+              <select v-model="autoAdvance" class="select mini-select">
+                <option value="quiz">自动进入测验</option>
+                <option value="next_group">自动进入下一组</option>
+                <option value="off">关闭自动切换</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <!-- Mode A: Group Quiz -->
+        <GroupQuiz
+          v-if="showQuiz"
+          :group="group"
+          :has-next-group="Boolean(vocabStore.nextGroup)"
+          @close="showQuiz = false"
+          @next-group="goNextGroup"
+        />
+
+        <!-- Mode B: Learning View (Focused 3D Stage + 2D Comparison Cards) -->
+        <template v-else>
+          <!-- Focused 3D Stage (Fixed camera, zero auto-drift, <=15 words) -->
+          <section v-if="viewMode === '3d'" class="stage-card">
+            <div ref="canvasHost" class="stage-canvas"></div>
+            <div class="stage-hud-top">
+              <span class="stage-tip">固定视角（可鼠标拖拽旋转与缩放）· 点击 3D 词球与下方卡片双向联动</span>
+              <button class="btn btn-sm" @click="resetCamera">
+                <RotateCcw :size="12" /> 一键恢复视角
+              </button>
+            </div>
+          </section>
+
+          <!-- Separated Historical Etymology vs Mnemonics box for root/etymology groups -->
+          <section v-if="etymologyExhibit && (group.category === 'etymology' || group.category === 'root_affix')" class="ety-split">
+            <div class="ety-box">
+              <div class="ety-head">
+                <History :size="14" /> <strong>历史词源演变（与联想记忆严格分开）</strong>
+                <span class="v-badge badge-seed">编辑种子 (未经原书核验)</span>
+              </div>
+              <div class="ety-stages">
+                <div v-for="st in etymologyExhibit.stages" :key="st.era" class="ety-stage">
+                  <div class="es-lang">{{ st.language }}</div>
+                  <div class="es-form">{{ st.form }}</div>
+                  <div class="es-gloss">{{ st.gloss }}</div>
+                </div>
+              </div>
+            </div>
+            <div class="mnem-box">
+              <div class="ety-head">
+                <Lightbulb :size="14" /> <strong>人为联想记忆（非历史词源）</strong>
+              </div>
+              <p>{{ etymologyExhibit.mnemonicExample }}</p>
+            </div>
+          </section>
+
+          <!-- 2D Word Cards Grid (Bidirectional sync with 3D) -->
+          <section class="cards-section">
+            <div class="cards-head">
+              <h2>本组单词对照卡片（{{ groupWords.length }} 词）</h2>
+              <span>点击任意卡片可在 3D 画面中高亮聚焦</span>
+            </div>
+            <div class="cards-grid">
+              <ComparisonCard
+                v-for="w in groupWords"
+                :key="w.id"
+                :word="w"
+                :group="group"
+                :anchor-word-id="group.wordIds[0]"
+                :selected="selectedWordId === w.id"
+                :speaking="speakingWordId === w.id"
+                @select="handleSelectCard"
+                @proofread="emit('open-proofread', $event)"
+                @mark-studied="handleMarkStudied"
+              />
+            </div>
+          </section>
+
+          <!-- Bottom Sequential Flow Bar -->
+          <section class="bottom-flow">
+            <button class="btn" :disabled="!vocabStore.prevGroup" @click="goPrevGroup">
+              <ChevronLeft :size="14" /> 上一组
+            </button>
+            <button class="btn btn-success" @click="showQuiz = true">
+              <ClipboardCheck :size="14" /> 学完了，开始本组测验
+            </button>
+            <button class="btn btn-primary" :disabled="!vocabStore.nextGroup" @click="goNextGroup">
+              直接进入下一组 <ChevronRight :size="14" />
+            </button>
+          </section>
+        </template>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.group-page {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #f8fafc;
+}
+.group-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 18px 36px;
+}
+.group-container {
+  max-width: 1240px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.group-banner {
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 14px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.gb-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+.gb-title-row h1 {
+  font-size: 20px;
+  font-weight: 800;
+}
+.count-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.gb-desc {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.gb-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mode-switch {
+  display: inline-flex;
+  gap: 4px;
+  background: #f1f5f9;
+  padding: 3px;
+  border-radius: 10px;
+}
+
+.player-bar {
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.player-main,
+.player-opts {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.now-tag {
+  font-size: 12px;
+  color: #15803d;
+  background: #dcfce7;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.opt-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.opt-inline input[type='range'] {
+  width: 74px;
+  accent-color: #0284c7;
+}
+.mini-select {
+  width: auto;
+  padding: 3px 6px;
+  font-size: 11px;
+}
+
+.stage-card {
+  position: relative;
+  width: 100%;
+  height: 360px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.05);
+}
+.stage-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.stage-hud-top {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 10;
+}
+.stage-hud-top button {
+  pointer-events: auto;
+}
+.stage-tip {
+  font-size: 11px;
+  color: #475569;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--border-subtle);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.ety-split {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 12px;
+}
+.ety-box,
+.mnem-box {
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mnem-box {
+  background: #fefce8;
+  border-color: rgba(202, 138, 4, 0.35);
+}
+.ety-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #0f172a;
+}
+.ety-stages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.ety-stage {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 7px 8px;
+}
+.es-lang {
+  font-size: 10px;
+  font-weight: 700;
+  color: #b45309;
+}
+.es-form {
+  font-size: 12px;
+  font-weight: 700;
+  margin: 2px 0;
+}
+.es-gloss {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.cards-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cards-head h2 {
+  font-size: 16px;
+  font-weight: 800;
+}
+.cards-head span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.bottom-flow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 860px) {
+  .cards-grid,
+  .ety-split {
+    grid-template-columns: 1fr;
+  }
+  .ety-stages {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .stage-card {
+    height: 290px;
+  }
+}
+@media (max-width: 600px) {
+  .group-scroll {
+    padding: 10px 10px 28px;
+  }
+  .stage-tip {
+    display: none;
+  }
+}
+</style>

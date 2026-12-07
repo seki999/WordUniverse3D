@@ -2,9 +2,11 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 import type { ExpandedSubgraph, NodePosition3D, SceneId } from '@/types/scene'
-import type { RelationType, RootFamily, VerificationStatus } from '@/types/vocabulary'
+import type { RelationType, RootFamily, VerificationStatus, WordNode } from '@/types/vocabulary'
+import type { StudyGroup } from '@/types/studyGroup'
 import { RELATION_MAP } from '@/constants/relations'
-import { TOEIC_CITY_DISTRICTS } from '@/constants/morphology'
+import { ROOT_ETYMOLOGY_EXHIBITS, TOEIC_CITY_DISTRICTS } from '@/constants/morphology'
+import { computeSpellingDiff } from '@/utils/linguistics'
 
 export interface EngineCallbacks {
   onSelectWord: (wordId: string) => void
@@ -77,6 +79,14 @@ export class UniverseEngine {
   // Monster Arena animated boss refs
   private monsterGroup: THREE.Group | null = null
   private monsterShakeFrames = 0
+
+  // Focused V2 Study Group mode (fixed camera, zero auto-drift, <=15 words)
+  private isFocusedGroupMode = false
+  private focusedCameraPreset: [[number, number, number], [number, number, number]] = [
+    [0, 12, 34],
+    [0, 2, 0]
+  ]
+  private antonymPulseOrb: THREE.Mesh | null = null
 
   // Sound lab animated rings
   private animatedRings: THREE.Mesh[] = []
@@ -263,6 +273,9 @@ export class UniverseEngine {
   }
 
   public loadSceneData(data: EngineSceneData) {
+    this.isFocusedGroupMode = false
+    this.antonymPulseOrb = null
+    if (this.starfield) this.starfield.visible = true
     const sceneChanged = this.currentSceneId !== data.sceneId
     this.currentSceneId = data.sceneId
     this.nodeList = data.nodes.slice(0, MAX_NODES_CAPACITY)
@@ -278,6 +291,362 @@ export class UniverseEngine {
     }
     this.updateSelectionVisuals()
     this.updateVisibleLabels(true)
+  }
+
+  /**
+   * V2 Focused Study Group Renderer:
+   * - Strictly displays ONLY the 2–15 words in the current group (zero clutter)
+   * - Fixed camera by default (zero auto-rotation, zero auto-drift)
+   * - Dedicated non-overlapping 3D spatial scene per learning category
+   */
+  public loadFocusedGroup(
+    group: StudyGroup,
+    wordMap: Map<string, WordNode>,
+    selectedWordId: string | null = null
+  ) {
+    this.isFocusedGroupMode = true
+    this.selectedWordId = selectedWordId || group.wordIds[0] || null
+    this.expandedSubgraph = null
+    this.antonymPulseOrb = null
+    if (this.starfield) this.starfield.visible = false
+
+    this.disposeGroupChildren(this.decorGroup)
+    this.landmarkLabels = []
+    this.animatedRings = []
+    this.monsterGroup = null
+    this.affixBlockGroup = null
+    this.buildBatchedEdges('local', [])
+
+    const wordIds = group.wordIds.slice(0, 15)
+    const nodes: NodePosition3D[] = []
+    const edges: Array<{ source: string; target: string; type: RelationType }> = []
+    const cat = group.category
+
+    // Subtle light studio floor grid for clean spatial grounding
+    const baseGrid = new THREE.GridHelper(64, 16, 0xcbd5e1, 0xf1f5f9)
+    baseGrid.position.y = -2.5
+    this.decorGroup.add(baseGrid)
+
+    if (cat === 'synonym') {
+      // Center meaning sphere + surrounding clean ring (3–8 words)
+      const centerOrb = new THREE.Mesh(
+        new THREE.SphereGeometry(2.1, 24, 18),
+        new THREE.MeshStandardMaterial({ color: 0x16a34a, transparent: true, opacity: 0.25 })
+      )
+      centerOrb.position.set(0, 2.5, 0)
+      this.decorGroup.add(centerOrb)
+      this.decorGroup.add(
+        this.createLandmarkLabel(
+          `🌿 核心义项: ${group.focusMeta?.centerLabel || group.titleZh}`,
+          0,
+          5.6,
+          0,
+          'wu-landmark-highlight'
+        )
+      )
+
+      const ringR = Math.max(10, wordIds.length * 1.65)
+      wordIds.forEach((id, i) => {
+        const angle = (i / Math.max(wordIds.length, 1)) * Math.PI * 2 - Math.PI / 2
+        const x = Math.cos(angle) * ringR
+        const z = Math.sin(angle) * ringR * 0.72
+        const y = 2.5 + (i % 2 === 0 ? 1.1 : -0.9)
+        nodes.push({ id, x, y, z, size: 1.35, color: i === 0 ? '#15803d' : '#22c55e', clusterKey: cat, degree: 1 })
+        // Spoken spoke line to center meaning orb
+        const spokeGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, 2.5, 0),
+          new THREE.Vector3(x, y, z)
+        ])
+        this.decorGroup.add(
+          new THREE.Line(spokeGeo, new THREE.LineBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.6 }))
+        )
+      })
+      this.focusedCameraPreset = [[0, 15, 29], [0, 2.5, 0]]
+    } else if (cat === 'antonym') {
+      // Left vs Right stereoscopic polarity pedestals (strictly 2 words) + opposing motion orb
+      const leftId = wordIds[0]
+      const rightId = wordIds[1]
+      if (leftId) {
+        nodes.push({ id: leftId, x: -10.5, y: 3.2, z: 0, size: 1.9, color: '#0284c7', clusterKey: 'left', degree: 1 })
+        const pedL = new THREE.Mesh(
+          new THREE.CylinderGeometry(3.2, 3.8, 1.4, 24),
+          new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.4 })
+        )
+        pedL.position.set(-10.5, -1.8, 0)
+        this.decorGroup.add(pedL)
+        this.decorGroup.add(this.createLandmarkLabel('◀ 正向 / 极点 A', -10.5, -0.4, 0, 'wu-landmark-pill'))
+      }
+      if (rightId) {
+        nodes.push({ id: rightId, x: 10.5, y: 3.2, z: 0, size: 1.9, color: '#dc2626', clusterKey: 'right', degree: 1 })
+        const pedR = new THREE.Mesh(
+          new THREE.CylinderGeometry(3.2, 3.8, 1.4, 24),
+          new THREE.MeshStandardMaterial({ color: 0xfee2e2, roughness: 0.4 })
+        )
+        pedR.position.set(10.5, -1.8, 0)
+        this.decorGroup.add(pedR)
+        this.decorGroup.add(this.createLandmarkLabel('对立 / 极点 B ▶', 10.5, -0.4, 0, 'wu-landmark-pill'))
+      }
+      if (leftId && rightId) {
+        edges.push({ source: leftId, target: rightId, type: 'antonym' })
+        // Animated opposing tension pulse orb
+        this.antonymPulseOrb = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.75, 0),
+          new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b })
+        )
+        this.antonymPulseOrb.position.set(0, 3.2, 0)
+        this.decorGroup.add(this.antonymPulseOrb)
+        this.decorGroup.add(this.createLandmarkLabel('⚖️ 反义对立', 0, 5.4, 0, 'wu-landmark-boss'))
+      }
+      this.focusedCameraPreset = [[0, 7.5, 26], [0, 2.5, 0]]
+    } else if (cat === 'root_affix') {
+      // Single stately 3D tree: trunk = root, branches = affixes, fruits = words (5–12)
+      // Arranged in a clean front-facing fan (2 arched tiers) so zero labels overlap!
+      const rootLabel = group.focusMeta?.rootId || group.titleZh
+      const rootMeaning = group.focusMeta?.rootMeaningZh || ''
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.1, 1.9, 8.5, 16),
+        new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 })
+      )
+      trunk.position.set(0, 1.75, 0)
+      this.decorGroup.add(trunk)
+
+      const canopy = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(10.5, 1),
+        new THREE.MeshStandardMaterial({ color: 0x22c55e, transparent: true, opacity: 0.12 })
+      )
+      canopy.position.set(0, 10.5, -1.5)
+      this.decorGroup.add(canopy)
+      this.decorGroup.add(
+        this.createLandmarkLabel(`🌳 词根 -${rootLabel}-「${rootMeaning}」`, 0, 0.2, 2.2, 'wu-landmark-root')
+      )
+
+      const maxPerRow = Math.min(6, Math.ceil(wordIds.length / 2))
+      wordIds.forEach((id, i) => {
+        const tier = Math.floor(i / maxPerRow)
+        const countInTier = tier === 0 ? maxPerRow : wordIds.length - maxPerRow
+        const idxInTier = i % maxPerRow
+        const frac = countInTier === 1 ? 0 : idxInTier / (countInTier - 1) - 0.5
+        const span = Math.max(18, countInTier * 5.6)
+        const x = frac * span
+        const archLift = (1 - Math.abs(frac) * 1.4) * 2.4
+        const y = (tier === 0 ? 7.8 : 13.4) + archLift
+        const z = tier === 0 ? 2.2 - Math.abs(frac) * 3 : -2.6 - Math.abs(frac) * 2
+        nodes.push({ id, x, y, z, size: 1.22, color: '#ea580c', clusterKey: rootLabel, degree: 1 })
+
+        // Draw 3D branch from trunk top to fruit word
+        const branchGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, 5.8, 0),
+          new THREE.Vector3(x, y, z)
+        ])
+        this.decorGroup.add(
+          new THREE.Line(branchGeo, new THREE.LineBasicMaterial({ color: 0xb45309, transparent: true, opacity: 0.55 }))
+        )
+      })
+      this.focusedCameraPreset = [[0, 12.5, 36], [0, 8.2, 0]]
+    } else if (cat === 'etymology') {
+      // Historical horizontal timeline pillars (PIE -> Latin -> Middle English -> Modern English)
+      const exhibit = group.focusMeta?.rootId ? ROOT_ETYMOLOGY_EXHIBITS[group.focusMeta.rootId] : null
+      const stages = exhibit?.stages || [
+        { era: '古代语源', language: 'Origin', form: group.focusMeta?.rootId || 'Root', gloss: '原始词根' },
+        { era: '现代英语', language: 'Modern English', form: wordIds.slice(0, 3).join(', '), gloss: '当代派生词' }
+      ]
+      const spine = new THREE.Mesh(
+        new THREE.BoxGeometry(28, 0.35, 1.2),
+        new THREE.MeshStandardMaterial({ color: 0xd97706 })
+      )
+      spine.position.set(0, -1.8, -5)
+      this.decorGroup.add(spine)
+
+      stages.forEach((st, si) => {
+        const sx = (si - (stages.length - 1) / 2) * 9.5
+        const pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.9, 1.1, 4.2 + si * 0.8, 12),
+          new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.4 })
+        )
+        pillar.position.set(sx, (4.2 + si * 0.8) / 2 - 2.2, -5)
+        this.decorGroup.add(pillar)
+        this.decorGroup.add(
+          this.createLandmarkLabel(`${st.language}: ${st.form} (${st.gloss})`, sx, 3.2 + si * 0.8, -5, 'wu-landmark-pill')
+        )
+      })
+
+      wordIds.forEach((id, i) => {
+        const row = Math.floor(i / 6)
+        const col = i % 6
+        const countRow = Math.min(6, wordIds.length - row * 6)
+        const x = (col - (countRow - 1) / 2) * 5.2
+        const y = 1.6 + row * 2.8
+        const z = 4.5 + row * 3.8
+        nodes.push({ id, x, y, z, size: 1.2, color: '#b45309', clusterKey: cat, degree: 1 })
+      })
+      this.focusedCameraPreset = [[0, 12, 30], [0, 2, 0]]
+    } else if (cat === 'spelling_confusable') {
+      // Side-by-side 3D standing comparison slabs with highlighted differing letters
+      const anchor = wordIds[0] || ''
+      const spacing = 9.2
+      wordIds.forEach((id, i) => {
+        const x = (i - (wordIds.length - 1) / 2) * spacing
+        const slab = new THREE.Mesh(
+          new THREE.BoxGeometry(6.8, 4.2, 0.8),
+          new THREE.MeshStandardMaterial({ color: 0xf3e8ff, roughness: 0.35 })
+        )
+        slab.position.set(x, 2.2, 0)
+        this.decorGroup.add(slab)
+        const edgeWire = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(6.8, 4.2, 0.8)),
+          new THREE.LineBasicMaterial({ color: 0x9333ea })
+        )
+        edgeWire.position.set(x, 2.2, 0)
+        this.decorGroup.add(edgeWire)
+
+        nodes.push({ id, x, y: 5.2, z: 0, size: 1.15, color: '#9333ea', clusterKey: cat, degree: 1 })
+
+        // Highlight differing letters directly on the 3D slab using rich HTML CSS2DObject
+        const el = document.createElement('div')
+        el.className = 'wu-3d-spelling-card'
+        if (i === 0 && wordIds[1]) {
+          const diff = computeSpellingDiff(id, wordIds[1])
+          el.innerHTML = diff.sourceTokens
+            .map((t) => `<span class="wu-sc-${t.status}">${t.char}</span>`)
+            .join('')
+        } else if (anchor && id !== anchor) {
+          const diff = computeSpellingDiff(anchor, id)
+          el.innerHTML = diff.targetTokens
+            .map((t) => `<span class="wu-sc-${t.status}">${t.char}</span>`)
+            .join('')
+        } else {
+          el.textContent = id
+        }
+        const slabLbl = new CSS2DObject(el)
+        slabLbl.position.set(x, 2.2, 0.6)
+        this.landmarkLabels.push(slabLbl)
+        this.decorGroup.add(slabLbl)
+      })
+      for (let i = 1; i < wordIds.length; i++) {
+        edges.push({ source: wordIds[0], target: wordIds[i], type: 'spelling_similar' })
+      }
+      this.focusedCameraPreset = [[0, 6, Math.max(22, wordIds.length * 7.5)], [0, 2.5, 0]]
+    } else if (cat === 'derivation') {
+      // Hierarchical 3D derivation tree: base word at top, derived POS branches below
+      const baseId = wordIds[0]
+      if (baseId) {
+        nodes.push({ id: baseId, x: 0, y: 8.5, z: 0, size: 1.7, color: '#0891b2', clusterKey: 'base', degree: wordIds.length - 1 })
+        const derived = wordIds.slice(1)
+        const span = Math.max(14, derived.length * 4.8)
+        derived.forEach((id, i) => {
+          const x = derived.length === 1 ? 0 : (i / (derived.length - 1) - 0.5) * span
+          const y = 2.0 + (i % 2) * 1.4
+          const z = (i % 2 === 0 ? 1 : -1) * 2.5
+          nodes.push({ id, x, y, z, size: 1.25, color: '#06b6d4', clusterKey: 'derived', degree: 1 })
+          edges.push({ source: baseId, target: id, type: 'derivation' })
+        })
+      }
+      this.focusedCameraPreset = [[0, 10, 26], [0, 4.8, 0]]
+    } else if (cat === 'polysemy') {
+      // Central polysemous word surrounded by distinct real sense portals
+      const mainId = wordIds[0]
+      const w = mainId ? wordMap.get(mainId) : null
+      if (mainId) {
+        nodes.push({ id: mainId, x: 0, y: 3, z: 0, size: 1.9, color: '#db2777', clusterKey: 'poly', degree: w?.senses.length || 1 })
+        const senses = w?.senses || []
+        senses.forEach((s, si) => {
+          const angle = (si / Math.max(senses.length, 1)) * Math.PI * 2 - Math.PI / 2
+          const px = Math.cos(angle) * 11
+          const pz = Math.sin(angle) * 8.5
+          const portal = new THREE.Mesh(
+            new THREE.TorusGeometry(2.6, 0.22, 12, 32),
+            new THREE.MeshStandardMaterial({ color: 0xdb2777 })
+          )
+          portal.position.set(px, 3, pz)
+          portal.lookAt(0, 3, 0)
+          this.decorGroup.add(portal)
+          this.decorGroup.add(
+            this.createLandmarkLabel(`义项${si + 1}: ${s.pos} ${s.meaningZh}`, px, 6.4, pz, 'wu-landmark-pill')
+          )
+        })
+      }
+      this.focusedCameraPreset = [[0, 13, 26], [0, 3, 0]]
+    } else if (cat === 'toeic_business') {
+      // Specific architectural room frame for the TOEIC business district (10–15 words in 2 crisp rows)
+      const dist = TOEIC_CITY_DISTRICTS.find((d) => d.id === group.focusMeta?.districtId) || TOEIC_CITY_DISTRICTS[0]
+      const roomWire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(34, 14, 18)),
+        new THREE.LineBasicMaterial({ color: dist.color, transparent: true, opacity: 0.7 })
+      )
+      roomWire.position.set(0, 4.5, 0)
+      this.decorGroup.add(roomWire)
+      this.decorGroup.add(
+        this.createLandmarkLabel(`${dist.icon} ${dist.nameZh} · ${group.titleZh}`, 0, 12.2, -7, 'wu-landmark-city')
+      )
+
+      const cols = Math.ceil(wordIds.length / 2)
+      wordIds.forEach((id, i) => {
+        const row = Math.floor(i / cols)
+        const col = i % cols
+        const countRow = row === 0 ? cols : wordIds.length - cols
+        const x = (col - (countRow - 1) / 2) * 5.4
+        const y = row === 0 ? 6.2 : 1.8
+        const z = row === 0 ? -3.2 : 3.8
+        nodes.push({ id, x, y, z, size: 1.18, color: dist.color, clusterKey: dist.id, degree: 1 })
+      })
+      this.focusedCameraPreset = [[0, 11, 32], [0, 4.2, 0]]
+    } else {
+      // Clean 2-row amphitheater layout for Daily Study, Mistake Review, Phrases, Sound/Homophone/Grammar
+      const cols = Math.min(5, Math.max(2, Math.ceil(wordIds.length / 2)))
+      wordIds.forEach((id, i) => {
+        const row = Math.floor(i / cols)
+        const col = i % cols
+        const countRow = Math.min(cols, wordIds.length - row * cols)
+        const x = (col - (countRow - 1) / 2) * 5.8
+        const y = row === 0 ? 5.2 : 1.2
+        const z = row === 0 ? -3.4 : 3.6
+        const color =
+          cat === 'mistake_review'
+            ? '#e11d48'
+            : cat === 'sound_confusable' || cat === 'homophone'
+              ? '#2563eb'
+              : cat === 'collocation_phrase'
+                ? '#0d9488'
+                : '#0284c7'
+        nodes.push({ id, x, y, z, size: 1.25, color, clusterKey: cat, degree: 1 })
+      })
+      if (cat === 'sound_confusable' || cat === 'homophone') {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(9.5, 0.14, 10, 64),
+          new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.4 })
+        )
+        ring.rotation.x = Math.PI / 2
+        ring.position.y = -1.6
+        this.decorGroup.add(ring)
+      }
+      this.focusedCameraPreset = [[0, 10.5, 27], [0, 3, 0]]
+    }
+
+    this.nodeList = nodes
+    this.nodeIndexMap.clear()
+    this.nodeList.forEach((n, idx) => this.nodeIndexMap.set(n.id, idx))
+
+    this.applyNodeInstances()
+    this.buildBatchedEdges('scene', edges)
+    this.resetFocusedCamera()
+    this.updateSelectionVisuals()
+    this.updateVisibleLabels(true)
+  }
+
+  public selectFocusedWord(wordId: string) {
+    this.selectedWordId = wordId
+    this.applyNodeInstances()
+    this.updateSelectionVisuals()
+    this.updateVisibleLabels(true)
+  }
+
+  public resetFocusedCamera() {
+    this.flyTargetPos = null
+    this.flyLookAt = null
+    const [pos, target] = this.focusedCameraPreset
+    this.camera.position.set(...pos)
+    this.controls.target.set(...target)
+    this.controls.update()
   }
 
   private applyNodeInstances() {
@@ -809,6 +1178,26 @@ export class UniverseEngine {
     if (!force && now - this.lastLabelUpdateTs < (this.lowPerformanceMode ? 240 : 120)) return
     this.lastLabelUpdateTs = now
 
+    // In focused V2 group mode, ALWAYS show crisp non-overlapping labels for every word in the group (<=15)
+    if (this.isFocusedGroupMode) {
+      for (let i = 0; i < this.labelPool.length; i++) {
+        const slot = this.labelPool[i]
+        if (i < this.nodeList.length) {
+          const n = this.nodeList[i]
+          const isSel = n.id === this.selectedWordId
+          slot.obj.visible = true
+          slot.el.style.display = 'block'
+          slot.el.textContent = n.id
+          slot.el.className = isSel ? 'wu-3d-label wu-3d-label-selected' : 'wu-3d-label'
+          slot.obj.position.set(n.x, n.y + n.size + 1.15, n.z)
+        } else {
+          slot.obj.visible = false
+          slot.el.style.display = 'none'
+        }
+      }
+      return
+    }
+
     const maxVisible = this.lowPerformanceMode ? 12 : 30
     this.camera.updateMatrixWorld()
     this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
@@ -961,23 +1350,30 @@ export class UniverseEngine {
 
     this.controls.update()
 
-    // Gentle scene animations (paused or minimized in low-perf mode)
+    // Gentle animations: in focused V2 group mode, camera & nodes stay strictly steady (no drift!)
     if (!this.lowPerformanceMode) {
-      if (this.starfield) this.starfield.rotation.y += 0.00025
       if (this.selectionHalo.visible) {
         this.selectionHalo.lookAt(this.camera.position)
-        this.selectionHalo.rotation.z = t * 1.4
+        this.selectionHalo.rotation.z = t * 1.1
       }
-      if (this.currentSceneId === 'sound_lab') {
-        this.animatedRings.forEach((ring, i) => {
-          const s = 1 + Math.sin(t * 2.2 - i * 0.65) * 0.035
-          ring.scale.set(s, s, 1)
-        })
+      if (this.antonymPulseOrb) {
+        // Gentle opposing left-right motion expressing antonym polarity
+        this.antonymPulseOrb.position.x = Math.sin(t * 2.1) * 6.5
+        this.antonymPulseOrb.rotation.y = t * 1.5
       }
-      if (this.currentSceneId === 'polysemy_portal') {
-        this.animatedRings.forEach((portal, i) => {
-          portal.rotation.z = t * (0.4 + i * 0.08)
-        })
+      if (!this.isFocusedGroupMode) {
+        if (this.starfield) this.starfield.rotation.y += 0.00025
+        if (this.currentSceneId === 'sound_lab') {
+          this.animatedRings.forEach((ring, i) => {
+            const s = 1 + Math.sin(t * 2.2 - i * 0.65) * 0.035
+            ring.scale.set(s, s, 1)
+          })
+        }
+        if (this.currentSceneId === 'polysemy_portal') {
+          this.animatedRings.forEach((portal, i) => {
+            portal.rotation.z = t * (0.4 + i * 0.08)
+          })
+        }
       }
     }
 

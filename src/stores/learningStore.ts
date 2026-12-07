@@ -2,7 +2,6 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import {
   DEFAULT_USER_PREFERENCES,
-  type DailyStudyPlan,
   type MasteryDimension,
   type ReviewGrade,
   type ReviewSessionLog,
@@ -14,44 +13,46 @@ import {
   appendReviewLog,
   exportUserLearningBackup,
   importUserLearningBackup,
+  loadAllGroupProgress,
   loadAllLearningRecords,
   loadRecentReviewLogs,
   loadUserPreferences,
+  saveGroupProgress,
   saveLearningRecord,
   saveUserPreferences
 } from '@/db/userDb'
-import { applyReviewGrade, buildDailyStudyPlan, createEmptyLearningRecord } from '@/services/srsEngine'
-import { useVocabStore } from './vocabStore'
+import { applyReviewGrade, createEmptyLearningRecord } from '@/services/srsEngine'
+import type { GroupProgressRecord, StudyCategoryId } from '@/types/studyGroup'
 
 export const useLearningStore = defineStore('learning', () => {
   const records = ref<Record<string, WordLearningRecord>>({})
+  const groupProgress = ref<Record<string, GroupProgressRecord>>({})
   const logs = ref<ReviewSessionLog[]>([])
   const preferences = ref<UserPreferences>({ ...DEFAULT_USER_PREFERENCES })
   const isLoaded = ref(false)
 
-  const dailyPlan = computed<DailyStudyPlan>(() => {
-    const vocabStore = useVocabStore()
-    return buildDailyStudyPlan(
-      vocabStore.words,
-      vocabStore.edges,
-      records.value,
-      preferences.value.srsConfig
-    )
-  })
-
   const summaryStats = computed(() => {
+    const now = Date.now()
+    const startOfToday = new Date(now)
+    startOfToday.setHours(0, 0, 0, 0)
+    const todayMs = startOfToday.getTime()
+
     const list = Object.values(records.value)
     let learning = 0
     let familiar = 0
     let mastered = 0
     let totalErrors = 0
     let totalReviews = 0
+    let dueTodayCount = 0
+    let completedTodayCount = 0
     for (const r of list) {
       if (r.level === 'learning') learning++
       else if (r.level === 'familiar') familiar++
       else if (r.level === 'mastered') mastered++
       totalErrors += r.errorCount
       totalReviews += r.correctCount + r.errorCount
+      if (r.nextReviewAt !== null && r.nextReviewAt <= now && r.level !== 'unlearned') dueTodayCount++
+      if (r.lastReviewedAt !== null && r.lastReviewedAt >= todayMs) completedTodayCount++
     }
     return {
       studiedCount: list.length,
@@ -60,21 +61,70 @@ export const useLearningStore = defineStore('learning', () => {
       mastered,
       totalErrors,
       totalReviews,
-      dueTodayCount: dailyPlan.value.dueWordIds.length,
-      completedTodayCount: dailyPlan.value.completedTodayIds.length
+      dueTodayCount,
+      completedTodayCount
     }
   })
 
   async function init() {
-    const [loadedRecords, loadedLogs, loadedPrefs] = await Promise.all([
+    const [loadedRecords, loadedLogs, loadedPrefs, loadedGroupProgress] = await Promise.all([
       loadAllLearningRecords(),
       loadRecentReviewLogs(200),
-      loadUserPreferences()
+      loadUserPreferences(),
+      loadAllGroupProgress()
     ])
     records.value = loadedRecords
     logs.value = loadedLogs
     preferences.value = loadedPrefs
+    groupProgress.value = loadedGroupProgress
     isLoaded.value = true
+  }
+
+  function getGroupProgress(groupId: string): GroupProgressRecord | null {
+    return groupProgress.value[groupId] || null
+  }
+
+  async function markGroupWordStudied(groupId: string, category: StudyCategoryId, wordId: string, totalWords: number) {
+    const existing = groupProgress.value[groupId]
+    const studied = new Set<string>(existing?.studiedWordIds || [])
+    studied.add(wordId)
+    const updated: GroupProgressRecord = {
+      groupId,
+      category,
+      studiedWordIds: [...studied],
+      quizBestScore: existing?.quizBestScore ?? null,
+      quizAttempts: existing?.quizAttempts ?? 0,
+      completed: existing?.completed || studied.size >= totalWords,
+      lastStudiedAt: Date.now()
+    }
+    groupProgress.value = { ...groupProgress.value, [groupId]: updated }
+    await saveGroupProgress(JSON.parse(JSON.stringify(updated)))
+    return updated
+  }
+
+  async function recordGroupQuizResult(
+    groupId: string,
+    category: StudyCategoryId,
+    wordIds: string[],
+    scorePercent: number
+  ) {
+    const existing = groupProgress.value[groupId]
+    const studied = new Set<string>([...(existing?.studiedWordIds || []), ...wordIds])
+    const best = existing?.quizBestScore !== null && existing?.quizBestScore !== undefined
+      ? Math.max(existing.quizBestScore, scorePercent)
+      : scorePercent
+    const updated: GroupProgressRecord = {
+      groupId,
+      category,
+      studiedWordIds: [...studied],
+      quizBestScore: best,
+      quizAttempts: (existing?.quizAttempts || 0) + 1,
+      completed: existing?.completed || scorePercent >= 60,
+      lastStudiedAt: Date.now()
+    }
+    groupProgress.value = { ...groupProgress.value, [groupId]: updated }
+    await saveGroupProgress(JSON.parse(JSON.stringify(updated)))
+    return updated
   }
 
   function getRecord(wordId: string): WordLearningRecord {
@@ -152,13 +202,16 @@ export const useLearningStore = defineStore('learning', () => {
 
   return {
     records,
+    groupProgress,
     logs,
     preferences,
     isLoaded,
-    dailyPlan,
     summaryStats,
     init,
     getRecord,
+    getGroupProgress,
+    markGroupWordStudied,
+    recordGroupQuizResult,
     recordReview,
     toggleStarred,
     updatePreferences,
