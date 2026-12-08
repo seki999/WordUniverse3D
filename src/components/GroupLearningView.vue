@@ -551,7 +551,7 @@ function goNextGroup() {
   padding: 14px 18px 36px;
 }
 .group-container {
-  max-width: 1240px;
+  width: min(90%, 2400px);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -650,7 +650,7 @@ function goNextGroup() {
 .stage-card {
   position: relative;
   width: 100%;
-  height: 360px;
+  height: clamp(380px, 46vh, 560px);
   background: #ffffff;
   border: 1px solid var(--border-subtle);
   border-radius: 16px;
@@ -809,8 +809,8 @@ function goNextGroup() {
 }
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 16px;
 }
 .bottom-flow {
   display: flex;
@@ -833,12 +833,15 @@ function goNextGroup() {
     grid-template-columns: repeat(2, 1fr);
   }
   .stage-card {
-    height: 290px;
+    height: 300px;
   }
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .group-scroll {
     padding: 10px 10px 28px;
+  }
+  .group-container {
+    width: 100%;
   }
   .stage-tip {
     display: none;

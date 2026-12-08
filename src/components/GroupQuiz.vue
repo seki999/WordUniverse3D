@@ -570,7 +570,7 @@ async function nextQuestion() {
   color: var(--text-secondary);
 }
 .choice-grid {
-  width: min(560px, 100%);
+  width: min(760px, 100%);
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;

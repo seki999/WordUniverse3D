@@ -166,11 +166,16 @@ function startFirstGroup() {
   padding: 18px;
 }
 .dir-container {
-  max-width: 1240px;
+  width: min(90%, 2400px);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+@media (max-width: 640px) {
+  .dir-container {
+    width: 100%;
+  }
 }
 .cat-header {
   background: #ffffff;

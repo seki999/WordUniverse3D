@@ -220,7 +220,7 @@ function openWordInExplorer(wordId: string) {
   padding: 20px 18px 42px;
 }
 .home-container {
-  max-width: 1240px;
+  width: min(90%, 2400px);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -387,8 +387,8 @@ function openWordInExplorer(wordId: string) {
 
 .category-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 16px;
 }
 .cat-card {
   display: flex;
@@ -518,16 +518,16 @@ function openWordInExplorer(wordId: string) {
 }
 
 @media (max-width: 1020px) {
-  .category-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .hero-card {
     grid-template-columns: 1fr;
   }
 }
 @media (max-width: 640px) {
   .home-page {
-    padding: 12px 12px 32px;
+    padding: 12px 10px 32px;
+  }
+  .home-container {
+    width: 100%;
   }
   .hero-card {
     padding: 16px;

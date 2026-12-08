@@ -127,8 +127,8 @@ const difficultyLabels = {
 }
 .group-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 15px;
 }
 .group-card {
   display: flex;
@@ -244,11 +244,6 @@ const difficultyLabels = {
   color: var(--text-secondary);
 }
 
-@media (max-width: 1020px) {
-  .group-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (max-width: 640px) {
   .group-grid {
     grid-template-columns: 1fr;

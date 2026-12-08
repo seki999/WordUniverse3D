@@ -377,13 +377,13 @@ export class UniverseEngine {
         )
       )
 
-      const ringR = Math.max(12.5, wordIds.length * 1.95)
+      const ringR = Math.max(9.5, Math.min(15, wordIds.length * 1.95))
       wordIds.forEach((id, i) => {
         const angle = (i / Math.max(wordIds.length, 1)) * Math.PI * 2 - Math.PI / 2
         const x = Math.cos(angle) * ringR
-        const z = Math.sin(angle) * ringR * 0.72
+        const z = Math.sin(angle) * ringR * 0.65
         const y = 1.8 + (i % 2 === 0 ? 1.0 : -0.8)
-        nodes.push({ id, x, y, z, size: 1.35, color: i === 0 ? '#15803d' : '#22c55e', clusterKey: cat, degree: 1 })
+        nodes.push({ id, x, y, z, size: 1.45, color: i === 0 ? '#15803d' : '#22c55e', clusterKey: cat, degree: 1 })
         const spokeGeo = new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(0, 2.2, 0),
           new THREE.Vector3(x, y, z)
@@ -392,7 +392,8 @@ export class UniverseEngine {
           new THREE.Line(spokeGeo, new THREE.LineBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.55 }))
         )
       })
-      this.focusedCameraPreset = [[0, 17, 34], [0, 2.8, 0]]
+      const camZ = wordIds.length <= 4 ? 20 : 26
+      this.focusedCameraPreset = [[0, wordIds.length <= 4 ? 10.5 : 13.5, camZ], [0, 2.8, 0]]
     } else if (cat === 'antonym') {
       // Left vs Right stereoscopic polarity pedestals (strictly 2 words) + opposing motion orb
       const leftId = wordIds[0]
@@ -428,7 +429,7 @@ export class UniverseEngine {
         this.decorGroup.add(this.antonymPulseOrb)
         this.decorGroup.add(this.createLandmarkLabel('⚖️ 反义对立', 0, 5.4, 0, 'wu-landmark-boss'))
       }
-      this.focusedCameraPreset = [[0, 7.5, 26], [0, 2.5, 0]]
+      this.focusedCameraPreset = [[0, 6.2, 20], [0, 2.5, 0]]
     } else if (cat === 'root_affix') {
       // Single stately 3D tree: trunk = root, branches = affixes, fruits = words (5–12)
       // Arranged in a clean front-facing fan (2 arched tiers) so zero labels overlap!
@@ -473,7 +474,7 @@ export class UniverseEngine {
           new THREE.Line(branchGeo, new THREE.LineBasicMaterial({ color: 0xb45309, transparent: true, opacity: 0.55 }))
         )
       })
-      this.focusedCameraPreset = [[0, 12.5, 36], [0, 8.2, 0]]
+      this.focusedCameraPreset = [[0, 11, 28], [0, 8.2, 0]]
     } else if (cat === 'etymology') {
       // Historical horizontal timeline pillars (PIE -> Latin -> Middle English -> Modern English)
       const exhibit = group.focusMeta?.rootId ? ROOT_ETYMOLOGY_EXHIBITS[group.focusMeta.rootId] : null
@@ -652,7 +653,7 @@ export class UniverseEngine {
         ring.position.y = -1.6
         this.decorGroup.add(ring)
       }
-      this.focusedCameraPreset = [[0, 10.5, 27], [0, 3, 0]]
+      this.focusedCameraPreset = [[0, 8.5, isSmall ? 18 : 23], [0, 2.8, 0]]
     }
 
     this.nodeList = nodes

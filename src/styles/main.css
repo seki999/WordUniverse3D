@@ -290,7 +290,7 @@ body,
   padding: 20px;
 }
 .modal-shell {
-  width: min(1040px, 96vw);
+  width: min(1280px, 92vw);
   max-height: 90vh;
   display: flex;
   flex-direction: column;
