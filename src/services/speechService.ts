@@ -28,6 +28,12 @@ export interface BilingualQueueItem {
 
 export type BilingualPhase = 'en_word' | 'zh_meaning' | 'en_coll' | 'zh_coll' | 'en_ex' | 'zh_ex'
 
+export interface RichSpeechSegment {
+  lang: 'en' | 'zh'
+  text: string
+  label: string
+}
+
 export interface BilingualPlayerCallbacks {
   onItemChange?: (item: BilingualQueueItem, index: number, phase: BilingualPhase) => void
   onStateChange?: (state: 'idle' | 'playing' | 'paused') => void
@@ -76,6 +82,8 @@ class SpeechService {
   private biRunToken = 0
 
   private activeRecognition: InstanceType<SpeechRecognitionCtor> | null = null
+  private richRunToken = 0
+  private richTimer: ReturnType<typeof setTimeout> | null = null
 
   isTtsSupported(): boolean {
     return typeof window !== 'undefined' && 'speechSynthesis' in window
@@ -134,10 +142,95 @@ class SpeechService {
   stop(): void {
     this.continuousActive = false
     this.continuousQueue = []
+    this.stopRichSequence()
     this.stopBilingualQueue()
     if (this.isTtsSupported()) {
       window.speechSynthesis.cancel()
     }
+  }
+
+  stopRichSequence(): void {
+    this.richRunToken++
+    if (this.richTimer) {
+      clearTimeout(this.richTimer)
+      this.richTimer = null
+    }
+    if (this.isTtsSupported()) {
+      window.speechSynthesis.cancel()
+    }
+  }
+
+  /**
+   * Reads a multi-segment EN/ZH sequence (e.g. a word's full content:
+   * word -> senses -> collocations -> all 3 examples -> etymology/usage/mnemonic).
+   */
+  speakRichSequence(
+    segments: RichSpeechSegment[],
+    options: {
+      voiceName?: string
+      accent?: 'en-US' | 'en-GB' | 'all'
+      rate?: number
+      onStep?: (seg: RichSpeechSegment, index: number, total: number) => void
+      onEnd?: () => void
+    } = {}
+  ): void {
+    this.stop()
+    const cleanSegs = segments.filter((s) => s.text.trim())
+    if (!cleanSegs.length || !this.isTtsSupported()) {
+      options.onEnd?.()
+      return
+    }
+
+    const token = ++this.richRunToken
+    const rate = Math.max(0.5, Math.min(1.8, options.rate ?? 1.0))
+    let idx = 0
+
+    const next = () => {
+      if (token !== this.richRunToken) return
+      if (idx >= cleanSegs.length) {
+        options.onEnd?.()
+        return
+      }
+      const seg = cleanSegs[idx]
+      options.onStep?.(seg, idx, cleanSegs.length)
+      window.speechSynthesis.cancel()
+      try {
+        window.speechSynthesis.resume()
+      } catch {
+        // ignore
+      }
+
+      const utter = new SpeechSynthesisUtterance(seg.text)
+      if (seg.lang === 'en') {
+        const enVoice = this.resolveVoice(options.voiceName, options.accent)
+        if (enVoice) {
+          utter.voice = enVoice
+          utter.lang = enVoice.lang
+        } else {
+          utter.lang = options.accent && options.accent !== 'all' ? options.accent : 'en-US'
+        }
+        utter.rate = rate
+      } else {
+        const zhVoice = this.resolveChineseVoice()
+        if (zhVoice) utter.voice = zhVoice
+        utter.lang = 'zh-CN'
+        utter.rate = Math.min(1.35, rate)
+      }
+
+      utter.onend = () => {
+        if (token !== this.richRunToken) return
+        idx++
+        this.richTimer = setTimeout(next, 240)
+      }
+      utter.onerror = () => {
+        if (token !== this.richRunToken) return
+        idx++
+        this.richTimer = setTimeout(next, 180)
+      }
+      window.speechSynthesis.speak(utter)
+    }
+
+    this.richTimer = setTimeout(next, 30)
   }
 
   speak(text: string, options: SpeechSpeakOptions = {}): void {

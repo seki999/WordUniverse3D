@@ -23,7 +23,12 @@ import { useLearningStore } from '@/stores/learningStore'
 import { VERIFICATION_META } from '@/constants/relations'
 import { ROOT_ETYMOLOGY_EXHIBITS } from '@/constants/morphology'
 import { UniverseEngine } from '@/three/UniverseEngine'
-import { speechService, type BilingualPhase, type BilingualQueueItem } from '@/services/speechService'
+import {
+  speechService,
+  type BilingualPhase,
+  type BilingualQueueItem,
+  type RichSpeechSegment
+} from '@/services/speechService'
 import LearningNavigation from './LearningNavigation.vue'
 import ComparisonCard from './ComparisonCard.vue'
 import GroupQuiz from './GroupQuiz.vue'
@@ -48,6 +53,8 @@ const groupWords = computed(() =>
 const selectedWordId = ref<string | null>(null)
 const showQuiz = ref(false)
 const scrollContainerRef = ref<HTMLElement | null>(null)
+const isReadingFullWord = ref(false)
+const fullWordReadLabel = ref('')
 
 const selectedWordNode = computed(() =>
   selectedWordId.value ? vocabStore.wordMap.get(selectedWordId.value) || null : null
@@ -74,11 +81,98 @@ function scrollToWordCard(wordId: string) {
   })
 }
 
-function speakPreviewWord(text: string, accent: 'en-US' | 'en-GB') {
-  speechService.speak(text, {
-    accent,
+async function toggleReadFullSelectedWord() {
+  if (isReadingFullWord.value) {
+    speechService.stopRichSequence()
+    isReadingFullWord.value = false
+    fullWordReadLabel.value = ''
+    return
+  }
+  const w = selectedWordNode.value
+  if (!w) return
+
+  if (!vocabStore.v3DetailsLoaded) {
+    await vocabStore.ensureV3DetailsLoaded()
+  }
+  const det = vocabStore.getWordDetail(w.id)
+  const segs: RichSpeechSegment[] = []
+
+  // 1. Word itself
+  segs.push({ lang: 'en', text: w.word, label: '单词' })
+
+  // 2. All senses (matching POS first): Chinese + English definitions
+  const tp = (group.value?.focusMeta?.targetPos || '').toLowerCase()
+  const norm = (p: string) => (p === 'vt.' || p === 'vi.' || p === 'v.' ? 'v.' : p === 'a.' ? 'adj.' : p.toLowerCase())
+  const orderedSenses = tp
+    ? [
+        ...w.senses.filter((s) => norm(s.pos) === norm(tp)),
+        ...w.senses.filter((s) => norm(s.pos) !== norm(tp))
+      ]
+    : w.senses
+
+  orderedSenses.slice(0, 4).forEach((s, i) => {
+    if (s.meaningZh) {
+      segs.push({ lang: 'zh', text: `${s.meaningZh}`, label: `中文释义 ${i + 1}` })
+    }
+    if (s.meaningEn) {
+      segs.push({ lang: 'en', text: s.meaningEn, label: `英文释义 ${i + 1}` })
+    }
+  })
+
+  // 3. Collocations (EN + ZH)
+  if (det?.collocations?.length) {
+    det.collocations.slice(0, 4).forEach((c, i) => {
+      segs.push({ lang: 'en', text: c.en, label: `固定搭配 ${i + 1}` })
+      if (c.zh) segs.push({ lang: 'zh', text: c.zh, label: `搭配释义 ${i + 1}` })
+    })
+  }
+
+  // 4. All 3 example sentences (EN + ZH)
+  if (det?.examples?.length) {
+    det.examples.slice(0, 3).forEach((ex, i) => {
+      segs.push({ lang: 'en', text: ex.en, label: `例句 ${i + 1}` })
+      if (ex.zh) segs.push({ lang: 'zh', text: ex.zh, label: `例句翻译 ${i + 1}` })
+    })
+  }
+
+  // 5. Synonyms & Antonyms
+  const syns = [...(det?.synonyms || []), ...(det?.nearSynonyms || [])].slice(0, 4).map((x) => x.word)
+  if (syns.length) {
+    segs.push({ lang: 'zh', text: '同近义词', label: '同近义词' })
+    segs.push({ lang: 'en', text: syns.join(', '), label: '同近义词' })
+  }
+  const ants = (det?.antonyms || []).slice(0, 3).map((x) => x.word)
+  if (ants.length) {
+    segs.push({ lang: 'zh', text: '反义词', label: '反义词' })
+    segs.push({ lang: 'en', text: ants.join(', '), label: '反义词' })
+  }
+
+  // 6. Historical etymology, memory method, business usage & grammar
+  if (det?.etymology?.evolutionZh) {
+    segs.push({ lang: 'zh', text: `历史词源：${det.etymology.evolutionZh}`, label: '历史词源' })
+  }
+  if (det?.contexts?.businessUsage) {
+    segs.push({ lang: 'zh', text: det.contexts.businessUsage, label: '商务用法' })
+  }
+  if (det?.contexts?.grammarNotes) {
+    segs.push({ lang: 'zh', text: det.contexts.grammarNotes, label: '语法说明' })
+  }
+  if (det?.contexts?.mnemonics?.[0]?.content) {
+    segs.push({ lang: 'zh', text: det.contexts.mnemonics[0].content, label: '记忆方法' })
+  }
+
+  isReadingFullWord.value = true
+  speechService.speakRichSequence(segs, {
+    voiceName: learningStore.preferences.speechVoiceName,
+    accent: learningStore.preferences.speechAccent,
     rate: learningStore.preferences.speechRate,
-    repeatCount: 1
+    onStep: (seg, idx, total) => {
+      fullWordReadLabel.value = `${seg.label} (${idx + 1}/${total})`
+    },
+    onEnd: () => {
+      isReadingFullWord.value = false
+      fullWordReadLabel.value = ''
+    }
   })
 }
 
@@ -128,6 +222,11 @@ function mountOrUpdate3D() {
         canvasHost.value,
         {
           onSelectWord: (wid) => {
+            if (isReadingFullWord.value) {
+              speechService.stopRichSequence()
+              isReadingFullWord.value = false
+              fullWordReadLabel.value = ''
+            }
             selectedWordId.value = wid
             engine?.selectFocusedWord(wid, true)
             const w = vocabStore.wordMap.get(wid)
@@ -151,7 +250,9 @@ function mountOrUpdate3D() {
 watch(
   () => group.value?.groupId,
   () => {
-    speechService.stopBilingualQueue()
+    speechService.stop()
+    isReadingFullWord.value = false
+    fullWordReadLabel.value = ''
     playerState.value = 'idle'
     speakingWordId.value = null
     showQuiz.value = false
@@ -171,7 +272,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  speechService.stopBilingualQueue()
+  speechService.stop()
   engine?.dispose()
   engine = null
 })
@@ -481,8 +582,18 @@ function goNextGroup() {
                 </span>
               </div>
               <div class="ssb-actions">
-                <button class="btn btn-sm" @click="speakPreviewWord(selectedWordNode.word, 'en-US')">
-                  <Volume2 :size="12" /> 朗读
+                <span v-if="isReadingFullWord && fullWordReadLabel" class="now-tag">
+                  {{ fullWordReadLabel }}
+                </span>
+                <button
+                  class="btn btn-sm"
+                  :class="isReadingFullWord ? 'btn-danger' : ''"
+                  title="依次朗读该单词的词性释义、搭配、全部例句、同反义词、词源与用法"
+                  @click="toggleReadFullSelectedWord"
+                >
+                  <Square v-if="isReadingFullWord" :size="12" />
+                  <Volume2 v-else :size="12" />
+                  {{ isReadingFullWord ? '停止朗读' : '朗读全部内容' }}
                 </button>
                 <button class="btn btn-sm btn-primary" @click="scrollToWordCard(selectedWordNode.id)">
                   <ArrowDownCircle :size="12" /> 查看详细卡片
