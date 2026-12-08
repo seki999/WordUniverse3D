@@ -133,6 +133,7 @@ function mountOrUpdate3D() {
             const w = vocabStore.wordMap.get(wid)
             if (w) {
               speechService.speak(w.word, {
+                voiceName: learningStore.preferences.speechVoiceName,
                 accent: learningStore.preferences.speechAccent,
                 rate: learningStore.preferences.speechRate,
                 repeatCount: 1
@@ -177,7 +178,16 @@ onBeforeUnmount(() => {
 
 function handleSelectCard(wordId: string) {
   selectedWordId.value = wordId
-  engine?.selectFocusedWord(wordId)
+  engine?.selectFocusedWord(wordId, true)
+  const w = vocabStore.wordMap.get(wordId)
+  if (w) {
+    speechService.speak(w.word, {
+      voiceName: learningStore.preferences.speechVoiceName,
+      accent: learningStore.preferences.speechAccent,
+      rate: learningStore.preferences.speechRate,
+      repeatCount: 1
+    })
+  }
 }
 
 function resetCamera() {

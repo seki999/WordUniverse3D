@@ -145,7 +145,13 @@ class SpeechService {
       options.onError?.('当前浏览器不支持 Web Speech 语音合成')
       return
     }
+    const wasBusy = window.speechSynthesis.speaking || window.speechSynthesis.pending
     window.speechSynthesis.cancel()
+    try {
+      window.speechSynthesis.resume()
+    } catch {
+      // ignore resume errors in some browsers
+    }
 
     const repeatCount = Math.max(1, Math.min(5, options.repeatCount ?? 1))
     const rate = Math.max(0.5, Math.min(1.8, options.rate ?? 1.0))
@@ -179,7 +185,11 @@ class SpeechService {
       window.speechSynthesis.speak(utter)
     }
 
-    speakNext()
+    if (wasBusy) {
+      setTimeout(speakNext, 25)
+    } else {
+      speakNext()
+    }
   }
 
   startContinuousReading(

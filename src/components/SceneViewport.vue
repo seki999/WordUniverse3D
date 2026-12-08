@@ -5,6 +5,7 @@ import { UniverseEngine } from '@/three/UniverseEngine'
 import { useVocabStore } from '@/stores/vocabStore'
 import { useLearningStore } from '@/stores/learningStore'
 import { SCENE_MAP } from '@/constants/scenes'
+import { speechService } from '@/services/speechService'
 import SceneHudOverlay from './SceneHudOverlay.vue'
 
 const vocabStore = useVocabStore()
@@ -75,6 +76,15 @@ onMounted(() => {
       onSelectWord: (wordId) => {
         vocabStore.selectWord(wordId)
         engine?.focusWord(wordId)
+        const w = vocabStore.wordMap.get(wordId)
+        if (w) {
+          speechService.speak(w.word, {
+            voiceName: learningStore.preferences.speechVoiceName,
+            accent: learningStore.preferences.speechAccent,
+            rate: learningStore.preferences.speechRate,
+            repeatCount: 1
+          })
+        }
       },
       onHoverWord: (wordId) => {
         vocabStore.hoveredWordId = wordId

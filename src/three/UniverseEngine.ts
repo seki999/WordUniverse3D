@@ -533,9 +533,15 @@ export class UniverseEngine {
 
         nodes.push({ id, x, y: 5.2, z: 0, size: 1.15, color: '#9333ea', clusterKey: cat, degree: 1 })
 
-        // Highlight differing letters directly on the 3D slab using rich HTML CSS2DObject
+        // Highlight differing letters directly on the 3D slab using clickable CSS2DObject
         const el = document.createElement('div')
         el.className = 'wu-3d-spelling-card'
+        el.style.pointerEvents = 'auto'
+        el.style.cursor = 'pointer'
+        el.onclick = (ev) => {
+          ev.stopPropagation()
+          this.callbacks.onSelectWord(id)
+        }
         if (i === 0 && wordIds[1]) {
           const diff = computeSpellingDiff(id, wordIds[1])
           el.innerHTML = diff.sourceTokens
@@ -726,6 +732,11 @@ export class UniverseEngine {
     }
     this.instancedMesh.instanceMatrix.needsUpdate = true
     if (this.instancedMesh.instanceColor) this.instancedMesh.instanceColor.needsUpdate = true
+    // Recompute bounding sphere & box after EVERY instance update so raycasting works on ALL spheres in ALL scenes!
+    if (count > 0) {
+      this.instancedMesh.computeBoundingSphere()
+      this.instancedMesh.computeBoundingBox()
+    }
   }
 
   private buildBatchedEdges(
@@ -1313,6 +1324,8 @@ export class UniverseEngine {
         const item = chosen[i]
         slot.obj.visible = true
         slot.el.style.display = 'block'
+        slot.el.style.pointerEvents = 'auto'
+        slot.el.style.cursor = 'pointer'
         slot.el.textContent = item.node.id
         slot.el.className =
           item.kind === 'selected'
@@ -1320,10 +1333,16 @@ export class UniverseEngine {
             : item.kind === 'neighbor'
               ? 'wu-3d-label wu-3d-label-neighbor'
               : 'wu-3d-label'
+        slot.el.onclick = (ev) => {
+          ev.stopPropagation()
+          this.callbacks.onSelectWord(item.node.id)
+        }
         slot.obj.position.set(item.node.x, item.node.y + item.node.size + 1.1, item.node.z)
       } else {
         slot.obj.visible = false
         slot.el.style.display = 'none'
+        slot.el.style.pointerEvents = 'none'
+        slot.el.onclick = null
       }
     }
   }
