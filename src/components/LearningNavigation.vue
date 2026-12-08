@@ -30,7 +30,7 @@ function goNextGroup() {
 </script>
 
 <template>
-  <div class="nav-strip">
+  <div class="nav-strip" :class="{ 'has-center-pager': vocabStore.viewLevel === 'group' }">
     <div class="nav-left">
       <button class="btn btn-sm" @click="handleBack">
         <ArrowLeft :size="13" /> 返回
@@ -64,7 +64,7 @@ function goNextGroup() {
       </nav>
     </div>
 
-    <div v-if="vocabStore.viewLevel === 'group'" class="nav-right">
+    <div v-if="vocabStore.viewLevel === 'group'" class="nav-center">
       <span class="group-pos">
         第 {{ vocabStore.activeGroupIndex + 1 }} / {{ vocabStore.activeCategoryGroups.length }} 组
       </span>
@@ -83,6 +83,7 @@ function goNextGroup() {
         下一组 <ChevronRight :size="13" />
       </button>
     </div>
+    <div v-if="vocabStore.viewLevel === 'group'" class="nav-spacer" aria-hidden="true"></div>
   </div>
 </template>
 
@@ -96,6 +97,11 @@ function goNextGroup() {
   background: #ffffff;
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
+}
+.nav-strip.has-center-pager {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
 }
 .nav-left {
   display: flex;
@@ -135,14 +141,32 @@ function goNextGroup() {
 .crumb-sep {
   color: #cbd5e1;
 }
-.nav-right {
+.nav-center {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  gap: 8px;
+}
+.nav-spacer {
+  min-width: 0;
 }
 .group-pos {
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+@media (max-width: 960px) {
+  .nav-strip.has-center-pager {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .nav-center {
+    justify-content: center;
+  }
+  .nav-spacer {
+    display: none;
+  }
 }
 </style>
