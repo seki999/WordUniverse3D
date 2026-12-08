@@ -34,7 +34,7 @@ describe('V3 Full-Corpus Enrichment, Modular Split JSONs & Versioned IDB', () =>
     const manifest = JSON.parse(fs.readFileSync(path.join(v3Dir, 'manifest.json'), 'utf8'))
     const report = JSON.parse(fs.readFileSync(path.join(v3Dir, 'quality-report.json'), 'utf8'))
 
-    expect(manifest.datasetVersion).toBe('3.0.0')
+    expect(manifest.datasetVersion).toBe('3.1.0')
     expect(report.totalWords).toBe(7574)
     expect(report.formalStudyReadyWords).toBeGreaterThan(7000)
     expect(report.coverage.chineseDefinition.percent).toBeGreaterThan(99)
@@ -75,6 +75,35 @@ describe('V3 Full-Corpus Enrichment, Modular Split JSONs & Versioned IDB', () =>
     expect(ctx.admission.mnemonics.length).toBeGreaterThanOrEqual(1)
     expect(ctx.admission.businessUsage).toBeTruthy()
     expect(ctx.admission.grammarNotes).toBeTruthy()
+  })
+
+  it('has ZERO leading English inflection parentheses and scopes synonym/antonym glosses to exact matching POS (e.g. abandon -> desert 遗弃, quit 停止)', () => {
+    const defs = JSON.parse(fs.readFileSync(path.join(v3Dir, 'definitions.json'), 'utf8'))
+    const groups = JSON.parse(fs.readFileSync(path.join(v3Dir, 'learning-groups.json'), 'utf8'))
+
+    // Verify zero malformed leading English inflection parens like "(quit, quit)"
+    let badInflectionParens = 0
+    for (const d of Object.values(defs) as Array<{ senses: Array<{ meaningZh: string }> }>) {
+      for (const s of d.senses || []) {
+        if (/^\([a-zA-Z][^)]*\)/.test(s.meaningZh || '')) badInflectionParens++
+      }
+    }
+    expect(badInflectionParens).toBe(0)
+
+    // Verify abandon verb synonym group is strictly POS-scoped and shows accurate verb glosses!
+    const abandonGroup = groups.synonym.find((g: { groupId: string }) => g.groupId === 'syn_v3_abandon_v')
+    expect(abandonGroup).toBeDefined()
+    expect(abandonGroup.wordIds).not.toContain('wildness') // noun sense must NOT mix into verb group
+    expect(abandonGroup.focusMeta.targetPos).toBe('v.')
+    if (abandonGroup.focusMeta.wordGlosses.desert) {
+      expect(abandonGroup.focusMeta.wordGlosses.desert).not.toContain('沙漠')
+    }
+    if (abandonGroup.focusMeta.wordGlosses.quit) {
+      expect(abandonGroup.focusMeta.wordGlosses.quit).not.toContain('(quit')
+    }
+    if (abandonGroup.focusMeta.wordGlosses.empty) {
+      expect(abandonGroup.focusMeta.wordGlosses.empty).not.toBe('空的')
+    }
   })
 
   it('tracks datasetVersion in IndexedDB and preserves user manual proofreading edits across upgrades', async () => {

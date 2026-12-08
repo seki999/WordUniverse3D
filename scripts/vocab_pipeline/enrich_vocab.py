@@ -33,7 +33,7 @@ OUT_DIR = ROOT / 'public' / 'data' / 'v3'
 REPORT_MD = ROOT / 'docs' / 'DATA_QUALITY_REPORT.md'
 CHECKPOINT_PATH = CACHE_DIR / 'enrich_checkpoint_v3.json'
 
-DATASET_VERSION = '3.0.0'
+DATASET_VERSION = '3.1.0'
 
 # ARPABET -> US IPA mapping (STRICTLY for US IPA fallback, NEVER for British IPA)
 ARPABET_TO_IPA = {
@@ -632,17 +632,78 @@ def compute_phoneme_confusions(
     return homophones, sound_conf
 
 
+def normalize_pos_group(pos: str) -> str:
+    p = (pos or '').strip().lower()
+    if p in ('v.', 'vt.', 'vi.', 'v', 'vt', 'vi'):
+        return 'v.'
+    if p in ('a.', 'adj.', 'adj'):
+        return 'adj.'
+    if p in ('adv.', 'adv'):
+        return 'adv.'
+    if p in ('n.', 'n'):
+        return 'n.'
+    return p
+
+
 def clean_zh_spaces(s: str) -> str:
-    return re.sub(r'([\u4e00-\u9fff])\s+([\u4e00-\u9fff])', r'\1\2', s).strip()
+    s = re.sub(r'([\u4e00-\u9fff])\s+([\u4e00-\u9fff])', r'\1\2', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def clean_and_split_sense(pos: str, raw_zh: str) -> list[tuple[str, str]]:
+    """
+    Cleans PDF/ECDICT Chinese glosses:
+    1. Removes leading English irregular-verb / plural inflections like '(quit, quit; quitted, quitted)'.
+    2. Strips trailing S4 business-collocation leaks ('商 accept a bill...').
+    3. Splits glued inline POS tags like '放弃n. 放任' or '空的v. (使)空' into distinct (pos, zh) pairs.
+    """
+    if not raw_zh:
+        return []
+    text = clean_zh_spaces(raw_zh)
+    # Remove S4 '商 ...' collocation bleed
+    text = re.split(r'\s*商\s+[a-zA-Z]', text, maxsplit=1)[0].strip()
+    # Remove leading English inflection parens e.g. (quit, quit; quitted, quitted) or (hard-work 的现在分词)
+    text = re.sub(r'^(?:\([a-zA-Z][^)]*?\)\s*)+', '', text).strip()
+
+    # Split glued inline POS markers preceded by CJK or punctuation
+    inline_re = re.compile(r'(?<=[\u4e00-\u9fff；;，,。\)）])\s*(vt\.|vi\.|v\.|n\.|adj\.|adv\.|prep\.|conj\.)\s*')
+    parts = inline_re.split(text)
+    out = []
+    cur_pos = pos
+    for idx, chunk in enumerate(parts):
+        if idx % 2 == 1:
+            cur_pos = chunk.lower()
+            continue
+        cleaned = re.sub(r'^(?:\([a-zA-Z][^)]*?\)\s*)+', '', chunk).strip('；;，,。:： ')
+        cleaned = clean_zh_spaces(cleaned)
+        if cleaned and re.search(r'[\u4e00-\u9fff]', cleaned):
+            out.append((cur_pos, cleaned))
+    return out
 
 
 def short_zh_gloss(zh: str) -> str:
     if not zh:
         return ''
     zh = clean_zh_spaces(zh)
+    # Strip leading English inflection parens or [领域] tags
+    zh = re.sub(r'^(?:\([a-zA-Z][a-zA-Z0-9,\s;\.\-/\']*?\)\s*)+', '', zh).strip()
+    zh = re.sub(r'^\[[^\]]+\]\s*', '', zh).strip()
     part = re.split(r'[；;，,。]', zh)[0].strip()
-    part = re.sub(r'^\[[^\]]+\]\s*', '', part).strip()
-    return part[:22]
+    return part[:20]
+
+
+def pick_sense_for_pos(senses: list[dict], target_pos: str) -> dict | None:
+    """Returns the best sense matching target_pos (e.g. 'v.' matches v./vt./vi.), preferring non-domain glosses."""
+    if not senses:
+        return None
+    tp = normalize_pos_group(target_pos)
+    if tp:
+        matched = [s for s in senses if normalize_pos_group(s.get('pos', '')) == tp]
+        if matched:
+            general = [s for s in matched if not re.match(r'^\[[^\]]+\]', s.get('meaningZh', ''))]
+            return general[0] if general else matched[0]
+    general_all = [s for s in senses if not re.match(r'^\[[^\]]+\]', s.get('meaningZh', ''))]
+    return general_all[0] if general_all else senses[0]
 
 
 def generate_three_original_examples(
@@ -951,9 +1012,13 @@ def build_learning_groups_v3(
         'grammar_confusable': [],
     }
 
-    def get_zh(wid: str) -> str:
+    def get_zh(wid: str, target_pos: str = '') -> str:
         senses = definitions.get(wid, {}).get('senses', [])
-        return short_zh_gloss(senses[0]['meaningZh']) if senses else wid
+        s = pick_sense_for_pos(senses, target_pos)
+        return short_zh_gloss(s['meaningZh']) if s else wid
+
+    def build_word_glosses(wids: list[str], target_pos: str = '') -> dict[str, str]:
+        return {wid: get_zh(wid, target_pos) for wid in wids}
 
     def get_sources(wids: list[str]) -> list[dict]:
         seen = set()
@@ -970,60 +1035,79 @@ def build_learning_groups_v3(
         avg = sum(len(core_map.get(w, {}).get('sources', [])) for w in wids) / max(len(wids), 1)
         return 'foundation' if avg >= 2.0 else ('core' if avg >= 1.0 else 'advanced')
 
-    # 1. Synonyms & Near-Synonyms (3-8 words grouped by real Chinese sense!)
+    # 1. Synonyms & Near-Synonyms (3-8 words, STRICTLY SCOPED BY POS so noun & verb senses NEVER mix!)
     seen_syn_sig = set()
     for wid in sorted(ready_ids):
         s_entry = synonyms.get(wid)
         if not s_entry:
             continue
-        in_corpus = [
-            item for item in (s_entry.get('synonyms', []) + s_entry.get('nearSynonyms', []))
-            if item.get('word') in ready_ids and item.get('word') != wid
-        ]
-        # Deduplicate partners preserving order
-        partners = []
-        seen_p = set()
-        for item in in_corpus:
-            pw = item['word']
-            if pw not in seen_p:
-                seen_p.add(pw)
-                partners.append(item)
-        if len(partners) < 2:
-            continue
-        partners = partners[:7]  # total 3..8 words
-        wids = [wid] + [p['word'] for p in partners]
-        sig = '|'.join(sorted(wids))
-        if sig in seen_syn_sig:
-            continue
-        seen_syn_sig.add(sig)
-        zh = get_zh(wid)
-        pos = definitions.get(wid, {}).get('senses', [{}])[0].get('pos', '')
-        groups['synonym'].append({
-            'groupId': f'syn_v3_{wid}',
-            'category': 'synonym',
-            'titleZh': f'表示「{zh}」的同近义词 ({wid})',
-            'titleEn': f"{wid} / {' / '.join(p['word'] for p in partners[:3])}",
-            'description': f"围绕核心义项「{pos} {zh}」聚合直接同义与近义词（共 {len(wids)} 词），对比各自语域与细微用法差异。",
-            'wordIds': wids,
-            'senseIds': [s['id'] for s in definitions.get(wid, {}).get('senses', [])[:2]],
-            'relations': [
-                {
-                    'source': wid,
-                    'target': p['word'],
-                    'type': 'synonym' if p.get('kind') == 'synonym' else 'near_synonym',
-                    'pos': p.get('pos', pos),
-                    'note': p.get('distinction', ''),
-                    'status': p.get('status', 'needs_review')
-                }
-                for p in partners
-            ],
-            'verificationStatus': 'dictionary_verified' if all(p.get('status') == 'dictionary_verified' for p in partners) else 'needs_review',
-            'difficulty': difficulty(wids),
-            'sourceReferences': get_sources(wids),
-            'focusMeta': {'centerLabel': f'{zh} ({wid})'}
-        })
+        by_pos = defaultdict(list)
+        for item in (s_entry.get('synonyms', []) + s_entry.get('nearSynonyms', [])):
+            pw = item.get('word')
+            if pw not in ready_ids or pw == wid:
+                continue
+            item_pos = normalize_pos_group(item.get('pos', ''))
+            if not item_pos:
+                head_s = definitions.get(wid, {}).get('senses', [])
+                item_pos = normalize_pos_group(head_s[0]['pos']) if head_s else 'n.'
+            # Verify partner word actually supports this POS when we have senses for it
+            p_senses = definitions.get(pw, {}).get('senses', [])
+            p_poses = {normalize_pos_group(s.get('pos', '')) for s in p_senses}
+            if p_poses and item_pos not in p_poses:
+                # Skip cross-POS noise (e.g. noun 'wildness' sneaking into a verb group!)
+                continue
+            by_pos[item_pos].append(item)
 
-    # 2. Antonyms (strictly 2 words per group with Chinese meaning contrast!)
+        for target_pos, cand_items in sorted(by_pos.items()):
+            partners = []
+            seen_p = set()
+            for item in cand_items:
+                pw = item['word']
+                if pw not in seen_p:
+                    seen_p.add(pw)
+                    partners.append(item)
+            if len(partners) < 2:
+                continue
+            partners = partners[:7]  # total 3..8 words
+            wids = [wid] + [p['word'] for p in partners]
+            sig = f"{target_pos}|{'|'.join(sorted(wids))}"
+            if sig in seen_syn_sig:
+                continue
+            seen_syn_sig.add(sig)
+            head_sense = pick_sense_for_pos(definitions.get(wid, {}).get('senses', []), target_pos)
+            zh = short_zh_gloss(head_sense['meaningZh']) if head_sense else wid
+            pos_label = head_sense['pos'] if head_sense else target_pos
+            word_glosses = build_word_glosses(wids, target_pos)
+            groups['synonym'].append({
+                'groupId': f"syn_v3_{wid}_{re.sub(r'[^a-z]', '', target_pos)}",
+                'category': 'synonym',
+                'titleZh': f'表示「{zh}」的同近义词 ({wid} · {pos_label})',
+                'titleEn': f"{wid} / {' / '.join(p['word'] for p in partners[:3])}",
+                'description': f"围绕核心义项「{pos_label} {zh}」聚合相同词性的直接同/近义词（共 {len(wids)} 词），每个词均按 {pos_label} 义项对照展示。",
+                'wordIds': wids,
+                'senseIds': [head_sense['id']] if head_sense else [],
+                'relations': [
+                    {
+                        'source': wid,
+                        'target': p['word'],
+                        'type': 'synonym' if p.get('kind') == 'synonym' else 'near_synonym',
+                        'pos': target_pos,
+                        'note': f"{p['word']} ({target_pos} {word_glosses.get(p['word'], '')}) — {p.get('distinction', '')}",
+                        'status': p.get('status', 'needs_review')
+                    }
+                    for p in partners
+                ],
+                'verificationStatus': 'dictionary_verified' if all(p.get('status') == 'dictionary_verified' for p in partners) else 'needs_review',
+                'difficulty': difficulty(wids),
+                'sourceReferences': get_sources(wids),
+                'focusMeta': {
+                    'centerLabel': f'{pos_label} {zh} ({wid})',
+                    'targetPos': target_pos,
+                    'wordGlosses': word_glosses
+                }
+            })
+
+    # 2. Antonyms (strictly 2 words per group with POS-matched Chinese meaning contrast!)
     seen_ant = set()
     for wid in sorted(ready_ids):
         a_entry = antonyms.get(wid)
@@ -1033,24 +1117,36 @@ def build_learning_groups_v3(
             tw = item.get('word')
             if tw not in ready_ids or tw == wid:
                 continue
-            pk = '|'.join(sorted([wid, tw]))
+            target_pos = normalize_pos_group(item.get('pos', ''))
+            if not target_pos:
+                # Find shared POS between wid and tw
+                p1 = {normalize_pos_group(s['pos']) for s in definitions.get(wid, {}).get('senses', [])}
+                p2 = {normalize_pos_group(s['pos']) for s in definitions.get(tw, {}).get('senses', [])}
+                shared = p1 & p2
+                target_pos = sorted(shared)[0] if shared else ''
+            pk = f"{target_pos}|{'|'.join(sorted([wid, tw]))}"
             if pk in seen_ant:
                 continue
             seen_ant.add(pk)
-            z1, z2 = get_zh(wid), get_zh(tw)
+            z1, z2 = get_zh(wid, target_pos), get_zh(tw, target_pos)
+            word_glosses = {wid: z1, tw: z2}
             groups['antonym'].append({
-                'groupId': f'ant_v3_{wid}_{tw}',
+                'groupId': f"ant_v3_{wid}_{tw}_{re.sub(r'[^a-z]', '', target_pos)}",
                 'category': 'antonym',
                 'titleZh': f'{wid}（{z1}）↔ {tw}（{z2}）',
                 'titleEn': f'{wid} vs. {tw}',
-                'description': f"在词性 {item.get('pos') or '对应义项'} 下构成直接反义对立：「{z1}」与「{z2}」。",
+                'description': f"在词性 {target_pos or '对应义项'} 下构成直接反义对立：「{z1}」与「{z2}」。",
                 'wordIds': [wid, tw],
                 'senseIds': [],
-                'relations': [{'source': wid, 'target': tw, 'type': 'antonym', 'pos': item.get('pos', ''), 'status': item.get('status', 'needs_review')}],
+                'relations': [{'source': wid, 'target': tw, 'type': 'antonym', 'pos': target_pos, 'status': item.get('status', 'needs_review')}],
                 'verificationStatus': item.get('status', 'needs_review'),
                 'difficulty': difficulty([wid, tw]),
                 'sourceReferences': get_sources([wid, tw]),
-                'focusMeta': {'centerLabel': f'{wid} ↔ {tw}'}
+                'focusMeta': {
+                    'centerLabel': f'{wid} ↔ {tw}',
+                    'targetPos': target_pos,
+                    'wordGlosses': word_glosses
+                }
             })
 
     # 3. Root & Affix (5-12 words per group from textbook root families + real Wiktionary roots!)
@@ -1486,53 +1582,59 @@ def main():
             senses = []
             seen_pos_zh = set()
 
-            # Priority 1: Original PDF textbook senses (S1–S4)
+            # Priority 1: Original PDF textbook senses (S1–S4), cleaned & split for glued POS/inflections
             for ps in pdf_rec.get('senses', []):
-                pos = ps['pos']
-                zh = clean_zh_spaces(ps['meaningZh'])
-                key = f'{pos}|{short_zh_gloss(zh)}'
-                if key in seen_pos_zh:
-                    continue
-                seen_pos_zh.add(key)
-                # Match English definition for this POS from OEWN or ECDICT
-                en_def = next((s['meaningEn'] for s in wn_senses if s['pos'] == pos or (pos in ('vt.', 'vi.') and s['pos'] == 'v.')), '')
-                if not en_def:
-                    en_def = next((d for ep, d in ec_en_lines if ep == pos or (pos in ('vt.', 'vi.') and ep == 'v.')), '')
-                if not en_def and wn_senses:
-                    en_def = wn_senses[0]['meaningEn']
-                if not en_def and ec_en_lines:
-                    en_def = ec_en_lines[0][1]
-                senses.append({
-                    'id': f'{wid}_s{len(senses) + 1}',
-                    'pos': pos,
-                    'meaningZh': zh,
-                    'meaningEn': en_def,
-                    'source': f"textbook_{ps['source']}_p{ps.get('page', '')}",
-                    'status': 'textbook_sourced'
-                })
+                for pos, zh in clean_and_split_sense(ps['pos'], ps['meaningZh']):
+                    key = f'{normalize_pos_group(pos)}|{short_zh_gloss(zh)}'
+                    if key in seen_pos_zh or len(senses) >= 7:
+                        continue
+                    seen_pos_zh.add(key)
+                    en_def = next((s['meaningEn'] for s in wn_senses if normalize_pos_group(s['pos']) == normalize_pos_group(pos)), '')
+                    if not en_def:
+                        en_def = next((d for ep, d in ec_en_lines if normalize_pos_group(ep) == normalize_pos_group(pos)), '')
+                    if not en_def and wn_senses:
+                        en_def = wn_senses[0]['meaningEn']
+                    if not en_def and ec_en_lines:
+                        en_def = ec_en_lines[0][1]
+                    senses.append({
+                        'id': f'{wid}_s{len(senses) + 1}',
+                        'pos': pos,
+                        'meaningZh': zh,
+                        'meaningEn': en_def,
+                        'source': f"textbook_{ps['source']}_p{ps.get('page', '')}",
+                        'status': 'textbook_sourced'
+                    })
 
-            # Priority 2: ECDICT POS + Chinese senses (fills all remaining POS & words!)
-            for pos, zh in ec_zh_lines:
-                clean_pos = 'phr.' if (' ' in word_text and pos == 'other') else ('n.' if pos == 'other' else pos)
-                key = f'{clean_pos}|{short_zh_gloss(zh)}'
-                if key in seen_pos_zh or len(senses) >= 6:
-                    continue
-                seen_pos_zh.add(key)
-                en_def = next((s['meaningEn'] for s in wn_senses if s['pos'] == clean_pos or (clean_pos in ('vt.', 'vi.') and s['pos'] == 'v.')), '')
-                if not en_def:
-                    en_def = next((d for ep, d in ec_en_lines if ep == clean_pos or (clean_pos in ('vt.', 'vi.') and ep == 'v.')), '')
-                if not en_def and wn_senses:
-                    en_def = wn_senses[0]['meaningEn']
-                if not en_def and ec_en_lines:
-                    en_def = ec_en_lines[0][1]
-                senses.append({
-                    'id': f'{wid}_s{len(senses) + 1}',
-                    'pos': clean_pos,
-                    'meaningZh': zh,
-                    'meaningEn': en_def,
-                    'source': 'ecdict',
-                    'status': 'dictionary_verified'
-                })
+            # Priority 2: ECDICT POS + Chinese senses — rank general senses BEFORE narrow [医]/[化]/[计]/[法] tags!
+            ec_zh_sorted = sorted(
+                ec_zh_lines,
+                key=lambda item: (1 if re.match(r'^\[[^\]]+\]', item[1]) else 0)
+            )
+            for raw_pos, raw_zh in ec_zh_sorted:
+                clean_pos = 'phr.' if (' ' in word_text and raw_pos == 'other') else ('n.' if raw_pos == 'other' else raw_pos)
+                for pos, zh in clean_and_split_sense(clean_pos, raw_zh):
+                    key = f'{normalize_pos_group(pos)}|{short_zh_gloss(zh)}'
+                    if key in seen_pos_zh or len(senses) >= 7:
+                        continue
+                    seen_pos_zh.add(key)
+                    en_def = next((s['meaningEn'] for s in wn_senses if normalize_pos_group(s['pos']) == normalize_pos_group(pos)), '')
+                    if not en_def:
+                        en_def = next((d for ep, d in ec_en_lines if normalize_pos_group(ep) == normalize_pos_group(pos)), '')
+                    if not en_def and wn_senses:
+                        en_def = wn_senses[0]['meaningEn']
+                    if not en_def and ec_en_lines:
+                        en_def = ec_en_lines[0][1]
+                    senses.append({
+                        'id': f'{wid}_s{len(senses) + 1}',
+                        'pos': pos,
+                        'meaningZh': zh,
+                        'meaningEn': en_def,
+                        'source': 'ecdict',
+                        'status': 'dictionary_verified'
+                    })
+
+            # Ensure general (non-domain-bracketed) sense is always ranked ahead of [医]/[化]/[计]
+            senses.sort(key=lambda s: (1 if re.match(r'^\[[^\]]+\]', s.get('meaningZh', '')) else 0))
 
             # Add remaining OEWN English senses if word still lacks English gloss
             if senses and not any(s.get('meaningEn') for s in senses):

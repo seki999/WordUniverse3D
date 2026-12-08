@@ -49,6 +49,8 @@ export interface StudyGroup {
     topicName?: string
     districtId?: string
     centerLabel?: string
+    targetPos?: string
+    wordGlosses?: Record<string, string>
     pageIndex?: number
     totalPages?: number
   }

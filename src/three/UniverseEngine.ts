@@ -318,11 +318,32 @@ export class UniverseEngine {
     this.affixBlockGroup = null
     this.buildBatchedEdges('local', [])
 
+    const normalizePosGroup = (p?: string) => {
+      const s = (p || '').trim().toLowerCase()
+      if (s === 'vt.' || s === 'vi.' || s === 'v.') return 'v.'
+      if (s === 'a.' || s === 'adj.') return 'adj.'
+      return s
+    }
+    const targetPos = normalizePosGroup(group.focusMeta?.targetPos)
+
     const wordIds = group.wordIds.slice(0, 15)
     this.focusedWordCaptions.clear()
     for (const wid of wordIds) {
       const wn = wordMap.get(wid)
-      const shortZh = wn?.senses[0]?.meaningZh?.split(/[；;，,。]/)[0]?.trim()?.slice(0, 10) || ''
+      // Priority 1: explicit contextual group gloss computed for the group's exact POS (e.g. desert -> 遗弃 inside abandon v. group!)
+      let shortZh = group.focusMeta?.wordGlosses?.[wid] || ''
+      if (!shortZh && wn?.senses?.length) {
+        const matchedSense = targetPos
+          ? wn.senses.find((s) => normalizePosGroup(s.pos) === targetPos) || wn.senses[0]
+          : wn.senses[0]
+        shortZh =
+          matchedSense?.meaningZh
+            ?.replace(/^(?:\([a-zA-Z][^)]*\)\s*)+/, '')
+            ?.replace(/^\[[^\]]+\]\s*/, '')
+            ?.split(/[；;，,。]/)[0]
+            ?.trim()
+            ?.slice(0, 12) || ''
+      }
       const ipa = wn?.phoneticUS || wn?.phoneticUK || ''
       this.focusedWordCaptions.set(
         wid,
@@ -339,40 +360,39 @@ export class UniverseEngine {
     this.decorGroup.add(baseGrid)
 
     if (cat === 'synonym') {
-      // Center meaning sphere + surrounding clean ring (3–8 words)
+      // Center meaning sphere + surrounding clean wide ring (3–8 words) with elevated non-overlapping center label
       const centerOrb = new THREE.Mesh(
-        new THREE.SphereGeometry(2.1, 24, 18),
-        new THREE.MeshStandardMaterial({ color: 0x16a34a, transparent: true, opacity: 0.25 })
+        new THREE.SphereGeometry(1.9, 24, 18),
+        new THREE.MeshStandardMaterial({ color: 0x16a34a, transparent: true, opacity: 0.22 })
       )
-      centerOrb.position.set(0, 2.5, 0)
+      centerOrb.position.set(0, 2.2, 0)
       this.decorGroup.add(centerOrb)
       this.decorGroup.add(
         this.createLandmarkLabel(
           `🌿 核心义项: ${group.focusMeta?.centerLabel || group.titleZh}`,
           0,
-          5.6,
+          7.6,
           0,
           'wu-landmark-highlight'
         )
       )
 
-      const ringR = Math.max(10, wordIds.length * 1.65)
+      const ringR = Math.max(12.5, wordIds.length * 1.95)
       wordIds.forEach((id, i) => {
         const angle = (i / Math.max(wordIds.length, 1)) * Math.PI * 2 - Math.PI / 2
         const x = Math.cos(angle) * ringR
         const z = Math.sin(angle) * ringR * 0.72
-        const y = 2.5 + (i % 2 === 0 ? 1.1 : -0.9)
+        const y = 1.8 + (i % 2 === 0 ? 1.0 : -0.8)
         nodes.push({ id, x, y, z, size: 1.35, color: i === 0 ? '#15803d' : '#22c55e', clusterKey: cat, degree: 1 })
-        // Spoken spoke line to center meaning orb
         const spokeGeo = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(0, 2.5, 0),
+          new THREE.Vector3(0, 2.2, 0),
           new THREE.Vector3(x, y, z)
         ])
         this.decorGroup.add(
-          new THREE.Line(spokeGeo, new THREE.LineBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.6 }))
+          new THREE.Line(spokeGeo, new THREE.LineBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.55 }))
         )
       })
-      this.focusedCameraPreset = [[0, 15, 29], [0, 2.5, 0]]
+      this.focusedCameraPreset = [[0, 17, 34], [0, 2.8, 0]]
     } else if (cat === 'antonym') {
       // Left vs Right stereoscopic polarity pedestals (strictly 2 words) + opposing motion orb
       const leftId = wordIds[0]
@@ -1191,7 +1211,7 @@ export class UniverseEngine {
     if (!force && now - this.lastLabelUpdateTs < (this.lowPerformanceMode ? 240 : 120)) return
     this.lastLabelUpdateTs = now
 
-    // In focused V2 group mode, ALWAYS show crisp non-overlapping labels for every word in the group (<=15)
+    // In focused V2/V3 group mode, ALWAYS show crisp clickable labels for every word in the group (<=15)
     if (this.isFocusedGroupMode) {
       for (let i = 0; i < this.labelPool.length; i++) {
         const slot = this.labelPool[i]
@@ -1200,12 +1220,20 @@ export class UniverseEngine {
           const isSel = n.id === this.selectedWordId
           slot.obj.visible = true
           slot.el.style.display = 'block'
+          slot.el.style.pointerEvents = 'auto'
+          slot.el.style.cursor = 'pointer'
           slot.el.textContent = this.focusedWordCaptions.get(n.id) || n.id
           slot.el.className = isSel ? 'wu-3d-label wu-3d-label-selected' : 'wu-3d-label'
+          slot.el.onclick = (ev) => {
+            ev.stopPropagation()
+            this.callbacks.onSelectWord(n.id)
+          }
           slot.obj.position.set(n.x, n.y + n.size + 1.15, n.z)
         } else {
           slot.obj.visible = false
           slot.el.style.display = 'none'
+          slot.el.style.pointerEvents = 'none'
+          slot.el.onclick = null
         }
       }
       return

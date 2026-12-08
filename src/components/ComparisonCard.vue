@@ -45,6 +45,27 @@ const detail = computed(() => vocabStore.getWordDetail(props.word.id))
 const ipaUK = computed(() => props.word.phoneticUK || detail.value?.pronunciation.ipaUK || '')
 const ipaUS = computed(() => props.word.phoneticUS || detail.value?.pronunciation.ipaUS || '')
 
+function normalizePosGroup(pos?: string): string {
+  const s = (pos || '').trim().toLowerCase()
+  if (s === 'vt.' || s === 'vi.' || s === 'v.') return 'v.'
+  if (s === 'a.' || s === 'adj.') return 'adj.'
+  return s
+}
+
+const targetPos = computed(() => normalizePosGroup(props.group.focusMeta?.targetPos))
+
+const orderedSenses = computed(() => {
+  const list = props.word.senses || []
+  if (!targetPos.value) return list
+  const matching = list.filter((s) => normalizePosGroup(s.pos) === targetPos.value)
+  const others = list.filter((s) => normalizePosGroup(s.pos) !== targetPos.value)
+  return [...matching, ...others]
+})
+
+function isMatchingGroupPos(pos: string): boolean {
+  return Boolean(targetPos.value) && normalizePosGroup(pos) === targetPos.value
+}
+
 const collocations = computed(() => detail.value?.collocations || [])
 const examples = computed(() => detail.value?.examples || [])
 const synonyms = computed(() => detail.value?.synonyms || [])
@@ -74,6 +95,7 @@ function speak(text: string, accent: 'en-US' | 'en-GB' = 'en-US') {
 
 <template>
   <article
+    :data-word-card="word.id"
     class="comp-card"
     :class="{ selected, speaking }"
     @click="emit('select', word.id)"
@@ -127,11 +149,17 @@ function speak(text: string, accent: 'en-US' | 'en-GB' = 'en-US') {
     <div class="cc-body">
       <div class="cc-field">
         <span class="field-lbl">词性与中英释义</span>
-        <div v-if="word.senses.length" class="senses-wrap">
-          <div v-for="s in word.senses.slice(0, 4)" :key="s.id" class="sense-line">
+        <div v-if="orderedSenses.length" class="senses-wrap">
+          <div
+            v-for="(s, idx) in orderedSenses.slice(0, 5)"
+            :key="s.id"
+            class="sense-line"
+            :class="{ 'sense-matched': idx === 0 && isMatchingGroupPos(s.pos) }"
+          >
             <div class="sense-zh-row">
               <span class="pos-pill">{{ s.pos }}</span>
               <span class="zh-def">{{ s.meaningZh }}</span>
+              <span v-if="idx === 0 && isMatchingGroupPos(s.pos)" class="match-pos-tag">本组对应义项</span>
             </div>
             <div v-if="s.meaningEn" class="en-def">{{ s.meaningEn }}</div>
           </div>
@@ -399,6 +427,21 @@ function speak(text: string, accent: 'en-US' | 'en-GB' = 'en-US') {
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+.sense-line.sense-matched {
+  background: #f0fdf4;
+  border: 1px solid rgba(22, 163, 74, 0.3);
+  border-radius: 7px;
+  padding: 5px 7px;
+}
+.match-pos-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #15803d;
+  background: #dcfce7;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
 }
 .sense-zh-row {
   display: flex;

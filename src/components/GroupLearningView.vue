@@ -14,7 +14,9 @@ import {
   ChevronLeft,
   ChevronRight,
   History,
-  Lightbulb
+  Lightbulb,
+  Volume2,
+  ArrowDownCircle
 } from 'lucide-vue-next'
 import { useVocabStore } from '@/stores/vocabStore'
 import { useLearningStore } from '@/stores/learningStore'
@@ -45,6 +47,40 @@ const groupWords = computed(() =>
 
 const selectedWordId = ref<string | null>(null)
 const showQuiz = ref(false)
+const scrollContainerRef = ref<HTMLElement | null>(null)
+
+const selectedWordNode = computed(() =>
+  selectedWordId.value ? vocabStore.wordMap.get(selectedWordId.value) || null : null
+)
+
+const selectedWordContextSense = computed(() => {
+  const w = selectedWordNode.value
+  if (!w || !w.senses.length) return null
+  const tp = (group.value?.focusMeta?.targetPos || '').toLowerCase()
+  const norm = (p: string) => (p === 'vt.' || p === 'vi.' || p === 'v.' ? 'v.' : p === 'a.' ? 'adj.' : p.toLowerCase())
+  if (tp) {
+    const matched = w.senses.find((s) => norm(s.pos) === norm(tp))
+    if (matched) return matched
+  }
+  return w.senses[0]
+})
+
+function scrollToWordCard(wordId: string) {
+  nextTick(() => {
+    const el = scrollContainerRef.value?.querySelector(`[data-word-card="${CSS.escape(wordId)}"]`)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  })
+}
+
+function speakPreviewWord(text: string, accent: 'en-US' | 'en-GB') {
+  speechService.speak(text, {
+    accent,
+    rate: learningStore.preferences.speechRate,
+    repeatCount: 1
+  })
+}
 
 // Bilingual continuous player state (6-step: EN word -> ZH meaning -> EN coll -> ZH coll -> EN ex -> ZH ex)
 const playerState = ref<'idle' | 'playing' | 'paused'>('idle')
@@ -94,6 +130,7 @@ function mountOrUpdate3D() {
           onSelectWord: (wid) => {
             selectedWordId.value = wid
             engine?.selectFocusedWord(wid)
+            scrollToWordCard(wid)
           }
         },
         learningStore.preferences.lowPerformanceMode
@@ -282,7 +319,7 @@ function goNextGroup() {
   <div v-if="group" class="group-page">
     <LearningNavigation />
 
-    <div class="group-scroll">
+    <div ref="scrollContainerRef" class="group-scroll">
       <div class="group-container">
         <!-- Rationale Banner: Why these words belong together -->
         <section class="group-banner">
@@ -411,10 +448,29 @@ function goNextGroup() {
           <section v-if="viewMode === '3d'" class="stage-card">
             <div ref="canvasHost" class="stage-canvas"></div>
             <div class="stage-hud-top">
-              <span class="stage-tip">固定视角（可鼠标拖拽旋转与缩放）· 点击 3D 词球与下方卡片双向联动</span>
+              <span class="stage-tip">固定视角（可鼠标拖拽旋转与缩放）· 点击 3D 词球或标签自动定位到该单词卡片</span>
               <button class="btn btn-sm" @click="resetCamera">
                 <RotateCcw :size="12" /> 一键恢复视角
               </button>
+            </div>
+            <!-- Selected 3D Word Quick Focus Bar -->
+            <div v-if="selectedWordNode" class="stage-selected-bar">
+              <div class="ssb-info">
+                <strong class="ssb-word">{{ selectedWordNode.word }}</strong>
+                <span v-if="selectedWordNode.phoneticUK" class="ssb-ipa">英 {{ selectedWordNode.phoneticUK }}</span>
+                <span v-if="selectedWordNode.phoneticUS" class="ssb-ipa">美 {{ selectedWordNode.phoneticUS }}</span>
+                <span v-if="selectedWordContextSense" class="ssb-meaning">
+                  <em>{{ selectedWordContextSense.pos }}</em> {{ selectedWordContextSense.meaningZh }}
+                </span>
+              </div>
+              <div class="ssb-actions">
+                <button class="btn btn-sm" @click="speakPreviewWord(selectedWordNode.word, 'en-US')">
+                  <Volume2 :size="12" /> 朗读
+                </button>
+                <button class="btn btn-sm btn-primary" @click="scrollToWordCard(selectedWordNode.id)">
+                  <ArrowDownCircle :size="12" /> 查看详细卡片
+                </button>
+              </div>
             </div>
           </section>
 
@@ -629,6 +685,58 @@ function goNextGroup() {
   border: 1px solid var(--border-subtle);
   padding: 4px 10px;
   border-radius: 999px;
+}
+.stage-selected-bar {
+  position: absolute;
+  bottom: 10px;
+  left: 12px;
+  right: 12px;
+  z-index: 12;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(2, 132, 199, 0.4);
+  border-radius: 12px;
+  padding: 8px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  box-shadow: 0 6px 20px rgba(2, 132, 199, 0.12);
+}
+.ssb-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ssb-word {
+  font-size: 16px;
+  font-weight: 800;
+  color: #0284c7;
+}
+.ssb-ipa {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.ssb-meaning {
+  font-size: 12px;
+  color: #0f172a;
+  font-weight: 600;
+}
+.ssb-meaning em {
+  font-style: normal;
+  color: #0284c7;
+  background: #e0f2fe;
+  padding: 0 5px;
+  border-radius: 4px;
+  margin-right: 4px;
+}
+.ssb-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .ety-split {

@@ -1,7 +1,7 @@
 {
-  "datasetVersion": "3.0.0",
+  "datasetVersion": "3.1.0",
   "schemaVersion": "3.0",
-  "generatedAt": "2026-12-07T23:53:16.456582+00:00",
+  "generatedAt": "2026-12-08T04:34:26.176038+00:00",
   "totalWords": 7574,
   "formalStudyReadyWords": 7230,
   "pendingEnrichmentWords": 344,
@@ -177,13 +177,13 @@
   ],
   "files": {
     "words-core.json": {
-      "bytes": 4623971
+      "bytes": 4620603
     },
     "pronunciations.json": {
       "bytes": 1198472
     },
     "definitions.json": {
-      "bytes": 4605715
+      "bytes": 4514295
     },
     "synonyms.json": {
       "bytes": 9317965
@@ -204,19 +204,19 @@
       "bytes": 243730
     },
     "phonetic-confusion.json": {
-      "bytes": 1583805
+      "bytes": 1583767
     },
     "collocations.json": {
-      "bytes": 1799913
+      "bytes": 1798725
     },
     "examples.json": {
-      "bytes": 7411936
+      "bytes": 7411281
     },
     "contexts.json": {
-      "bytes": 5769567
+      "bytes": 5742828
     },
     "learning-groups.json": {
-      "bytes": 7998060
+      "bytes": 8512571
     },
     "quality-report.json": {
       "bytes": 1340
@@ -284,12 +284,12 @@
     }
   },
   "learningGroupCounts": {
-    "synonym": 3271,
-    "antonym": 959,
+    "synonym": 3205,
+    "antonym": 961,
     "root_affix": 179,
     "etymology": 76,
     "spelling_confusable": 731,
-    "sound_confusable": 1612,
+    "sound_confusable": 1597,
     "homophone": 50,
     "derivation": 504,
     "polysemy": 180,
