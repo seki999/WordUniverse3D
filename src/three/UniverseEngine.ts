@@ -667,11 +667,25 @@ export class UniverseEngine {
     this.updateVisibleLabels(true)
   }
 
-  public selectFocusedWord(wordId: string) {
+  public selectFocusedWord(wordId: string, centerCamera = false) {
     this.selectedWordId = wordId
     this.applyNodeInstances()
     this.updateSelectionVisuals()
     this.updateVisibleLabels(true)
+    if (centerCamera) {
+      const idx = this.nodeIndexMap.get(wordId)
+      if (idx !== undefined) {
+        const n = this.nodeList[idx]
+        const target = new THREE.Vector3(n.x, n.y, n.z)
+        // Smoothly glide camera focus onto the clicked 3D sphere while staying cleanly inside the 3D view
+        const offset = this.camera.position.clone().sub(this.controls.target)
+        const desiredDist = Math.min(Math.max(offset.length(), 11), 16)
+        if (offset.lengthSq() < 0.01) offset.set(0, 0.45, 1)
+        offset.normalize().multiplyScalar(desiredDist)
+        this.flyLookAt = target
+        this.flyTargetPos = target.clone().add(offset)
+      }
+    }
   }
 
   public resetFocusedCamera() {

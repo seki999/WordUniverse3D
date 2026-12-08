@@ -129,8 +129,15 @@ function mountOrUpdate3D() {
         {
           onSelectWord: (wid) => {
             selectedWordId.value = wid
-            engine?.selectFocusedWord(wid)
-            scrollToWordCard(wid)
+            engine?.selectFocusedWord(wid, true)
+            const w = vocabStore.wordMap.get(wid)
+            if (w) {
+              speechService.speak(w.word, {
+                accent: learningStore.preferences.speechAccent,
+                rate: learningStore.preferences.speechRate,
+                repeatCount: 1
+              })
+            }
           }
         },
         learningStore.preferences.lowPerformanceMode
@@ -448,7 +455,7 @@ function goNextGroup() {
           <section v-if="viewMode === '3d'" class="stage-card">
             <div ref="canvasHost" class="stage-canvas"></div>
             <div class="stage-hud-top">
-              <span class="stage-tip">固定视角（可鼠标拖拽旋转与缩放）· 点击 3D 词球或标签自动定位到该单词卡片</span>
+              <span class="stage-tip">固定视角（可拖拽旋转缩放）· 点击 3D 词球切换焦点并自动朗读</span>
               <button class="btn btn-sm" @click="resetCamera">
                 <RotateCcw :size="12" /> 一键恢复视角
               </button>
